@@ -273,8 +273,8 @@ end
 # link the SPIR-V bytes into a session-local `ZeKernel` on the given context and device.
 function link_kernel(image::Vector{UInt8}, entry::String,
                      exception_sites::Vector{GPUCompiler.ExceptionSite},
-                     ctx::ZeContext, dev::ZeDevice)
-    mod = ZeModule(ctx, dev, image)
+                     ctx::ZeContext, dev::ZeDevice; log::Bool=true)
+    mod = ZeModule(ctx, dev, image; log)
     kernel = kernels(mod)[entry]
     kernel.exception_sites = exception_sites
 
