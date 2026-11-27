@@ -15,9 +15,9 @@ function EnzymeCore.compiler_job_from_backend(
         backend::oneAPIBackend, @nospecialize(F::Type), @nospecialize(TT::Type)
     )
     mi = GPUCompiler.methodinstance(F, TT)
-    sub_group_size = KI.sub_group_size(backend)
+    sizes = KI.sub_group_sizes(backend)
     config = oneAPI.compiler_config(oneAPI.device(); backend.always_inline,
-                                    sub_group_size = sub_group_size > 0 ? sub_group_size : nothing)
+                                    sub_group_size = isempty(sizes) ? nothing : first(sizes))
     return GPUCompiler.CompilerJob(mi, config)
 end
 
