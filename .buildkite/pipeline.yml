@@ -1,3 +1,7 @@
+# Pull requests from forks are built from a `ci/pr-<N>` branch once a maintainer has approved
+# their commit (see .github/workflows/BuildkiteRelay.yml); those builds count as pull
+# requests below.
+#
 # Commit message tags select what to run: `[only X]` runs only the listed steps, `[skip X]`
 # skips them, where X is a comma-separated list of: `tests` (all steps), `julia` (released
 # Julia versions), `nightly`, `special`. To limit the load on the shared GPU runner, pull
@@ -52,7 +56,7 @@ steps:
         if: |
           build.message !~ /\[skip [^\]]*(tests|julia)/ &&
           (build.message =~ /\[only [^\]]*(tests|julia)/ ||
-           build.message !~ /\[only / && build.pull_request.id == null)
+           build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
         matrix:
           setup:
             julia:
@@ -64,7 +68,7 @@ steps:
         if: |
           build.message !~ /\[skip [^\]]*(tests|nightly)/ &&
           (build.message =~ /\[only [^\]]*(tests|nightly)/ ||
-           build.message !~ /\[only / && build.pull_request.id == null)
+           build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
         soft_fail: true
         matrix:
           setup:
@@ -122,9 +126,8 @@ steps:
         if: |
           build.message !~ /\[skip [^\]]*(tests|special)/ &&
           (build.message =~ /\[only [^\]]*(tests|special)/ ||
-           build.message !~ /\[only / && build.pull_request.id == null)
+           build.message !~ /\[only / && build.pull_request.id == null && build.branch !~ /^ci\/pr-/)
         timeout_in_minutes: 60
 
 env:
   JULIA_PKG_SERVER_REGISTRY_PREFERENCE: "eager" # OK to downloading JLLs from GitHub
-  SECRET_CODECOV_TOKEN: "OYpS8fj3vGhj7iZf9vLAeapyxQNSOEW6mApcSvGboL9AlS+0nfOSFjFrIBNnIU0prxQQy1gR9AwR/JO1m2OFWeRhjYtkQPPhk4xVtSKmv0LLTL0snA8IohUopqfu722i7zLrPcz/A0LFIFsb0ey+oReJs2xnGOshNIJu4FDowUV3wmZvfKWNsSK4cGN+HFQ3387Ow4SsmiUr7oqh0iMBQNqaY8oZ2BY1dFOgPaOegIp70YEFRdJ8DKaLd7WGxFLY9oQEhZZdmx/zx0xo56/NGtDwVYkDPa4qPhJczDBoIn5XvcRiIW0VJ/MaRARxnpenBX5H6gwdcZYUGtjXWIRXBw==;U2FsdGVkX1/bZy1Bp4/dBH5scPpWqLKusXGvSkRGUa+1F7hi4P4Cu5a6GcfNIEvQr+bBj2VlZvqhNW0FAqN3QQ=="
