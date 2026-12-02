@@ -93,8 +93,8 @@ function drain(s::oneStream; orphan::Bool=false)
         flush_batch!(s)
     end
     oneL0.nonblocking_synchronize(s.immediate)
-    q = Base.@atomic s.queue
-    q === nothing || oneL0.nonblocking_synchronize(q)
+    mkl_err = wait_mkl(s)
+    mkl_err === nothing || throw(mkl_err)
     err = @lock s.lock begin
         # a task that launched in the meantime reports what's left itself
         orphan && !orphaned(s) && return

@@ -290,6 +290,8 @@ mutable struct oneStream
 
     # atomic because other tasks read it when waiting for work on memory this stream owns
     Base.@atomic queue::Union{Nothing, ZeCommandQueue}
+    # the SYCL queue wrapping `queue`, which oneMKL work is submitted to (a `syclQueue`)
+    Base.@atomic sycl::Any
     mkl_dirty::Bool
     # high-water mark of per-thread spill (bytes) among kernels submitted to this
     # stream, maintained by the scratch hedge (see src/compiler/execution.jl)
@@ -327,7 +329,7 @@ function create_stream(ctx::ZeContext, dev::ZeDevice,
     slot = allocate_report_slot(ctx, dev, list)
     s = oneStream(ctx, dev, list, ReentrantLock(),
                   batching, nothing, Batch[], Batch[], 0, nothing, true, nothing, DataRef[],
-                  Batch[], nothing, nothing, false, 0, priority, slot,
+                  Batch[], nothing, nothing, nothing, false, 0, priority, slot,
                   Base.IdSet{ZeKernel}(), nothing)
     finalizer(release_report_slot, s)
     return register_stream!(ctx, dev, s)
@@ -646,6 +648,9 @@ function synchronize_all_streams(ctx::ZeContext, dev::Union{ZeDevice, Nothing})
             stream.immediate.handle == C_NULL || oneL0.synchronize(stream.immediate)
             q = Base.@atomic stream.queue
             (q === nothing || q.handle == C_NULL) || oneL0.synchronize(q)
+            # errors are left for the stream's task to report, as this can be a finalizer
+            sq = Base.@atomic stream.sycl
+            sq === nothing || SYCL.wait_quietly(sq)
         end
         # retire drained streams of dead tasks, allowing their list and queue to be
         # finalized (the finalizers synchronize once more before destroying, in case
@@ -705,9 +710,10 @@ function synchronize_stream!(s::oneStream; blocking::Bool=false)
     catch
     end
     sync(s.immediate)
-    q = Base.@atomic s.queue
-    if q !== nothing
-        sync(q)
+    mkl_err = wait_mkl(s; blocking)
+    # another task's stream can have submitted oneMKL work since, which only that task's
+    # next submission may then wait for
+    if get(task_local_storage(), (:oneStream, s.ctx, s.dev), nothing) === s
         s.mkl_dirty = false
     end
     err = @lock s.lock begin
@@ -715,7 +721,19 @@ function synchronize_stream!(s::oneStream; blocking::Bool=false)
         s.error = nothing
         err
     end
-    return err
+    return something(err, mkl_err, Some(nothing))
+end
+
+# wait for the oneMKL work on a stream's companion queue, returning a `SYCLError` for the
+# asynchronous errors it reported. waiting for the command queue first lets other tasks
+# run in the meantime; the SYCL queue is waited for to collect the errors.
+function wait_mkl(s::oneStream; blocking::Bool=false)
+    q = Base.@atomic s.queue
+    q === nothing && return
+    blocking ? oneL0.synchronize(q) : oneL0.nonblocking_synchronize(q)
+    sq = Base.@atomic s.sycl
+    sq === nothing && return
+    return SYCL.wait_errors(sq)
 end
 
 function oneL0.synchronize(; blocking::Bool=false)
@@ -749,9 +767,9 @@ end
 # creation the flag does not force).
 @inline function mkl_wait!(s::oneStream)
     if s.mkl_dirty
-        q = Base.@atomic s.queue
-        q === nothing || oneL0.synchronize(q)
+        err = wait_mkl(s; blocking=true)
         s.mkl_dirty = false
+        err === nothing || throw(err)
     end
     return
 end
@@ -826,13 +844,21 @@ end
 # Hands out the task's SYCL queue (wrapping the stream's companion command queue) for
 # an imminent oneMKL call, which is why this is also the Julia → MKL ordering boundary:
 # `mkl_boundary!` drains the immediate command list on EVERY access, so device work the
-# wrappers prepared beforehand is complete before oneMKL work is enqueued.
+# wrappers prepared beforehand is complete before oneMKL work is enqueued. The wrappers
+# return without waiting for their work, so this also reports the asynchronous errors that
+# earlier calls reported since.
 function sycl_queue(queue)
     s = global_stream(queue.context, queue.device)
     mkl_boundary!(s)
-    get!(task_local_storage(), (:SYCLQueue, queue.context, queue.device)) do
-        syclQueue(sycl_context(queue.context, queue.device),
-                  sycl_device(queue.device),
-                  stream_queue(s))
+    q = Base.@atomic s.sycl
+    if q === nothing
+        q = syclQueue(sycl_context(queue.context, queue.device),
+                      sycl_device(queue.device),
+                      stream_queue(s))
+        Base.@atomic s.sycl = q
+    else
+        err = SYCL.check_errors(q)
+        err === nothing || throw(err)
     end
+    return q
 end
