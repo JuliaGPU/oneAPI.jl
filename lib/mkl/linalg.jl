@@ -88,12 +88,6 @@ GPUArrays.blas_dgmm!(side::AbstractChar, A::oneStridedMatrix{T}, x::oneStridedVe
                      C::oneStridedMatrix{T}) where {T<:onemklFloat} =
     dgmm!(Char(side), A, x, C)
 
-# GPUArrays' dot doesn't cover these wrappers, and LinearAlgebra's indexes them elementwise
-LinearAlgebra.dot(A::Symmetric{<:Union{Real,Complex},<:oneMatrix}, B::Symmetric{<:Union{Real,Complex},<:oneMatrix}) =
-    GPUArrays.gpu_dot(A, B)
-LinearAlgebra.dot(A::Hermitian{<:Union{Real,Complex},<:oneMatrix}, B::Hermitian{<:Union{Real,Complex},<:oneMatrix}) =
-    GPUArrays.gpu_dot(A, B)
-
 #
 # BLAS extensions
 #
