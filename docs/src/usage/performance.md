@@ -377,6 +377,59 @@ result = result ./ e
 # Four separate passes over data!
 ```
 
+## Launch Latency and Direct Submission
+
+Launching a small kernel and waiting for it costs more on some systems than others,
+because of how the driver hands work to the GPU. By default, every submission is a system
+call to the kernel driver. With *direct submission*, the driver instead writes the work
+into a ring buffer that the GPU keeps polling. Intel's driver enables direct submission by
+itself where the kernel driver supports it: on Linux, with the `xe` kernel driver, or with
+Intel's out-of-tree i915 driver. With the upstream `i915` kernel driver, e.g. for an Arc
+A-series GPU on most Linux distributions, it stays off, and launching a trivial kernel and
+synchronizing takes about 55 µs, often twice that.
+
+oneAPI.jl can force direct submission on with the `direct_submission` preference, e.g. in
+`LocalPreferences.toml`:
+
+```toml
+[oneAPI]
+direct_submission = true
+```
+
+or with Preferences.jl, by oneAPI.jl's UUID:
+
+```julia
+using Preferences, UUIDs
+set_preferences!(UUID("8f75cd03-7ff8-4ecb-9b8f-daf728133b1b"), "direct_submission" => true)
+```
+
+The `ONEAPI_DIRECT_SUBMISSION` environment variable (`1` or `0`) overrides the preference
+for a process and the processes it starts, unless they set it differently. A preference
+applies to every process that uses the project, worker processes included, so to try it
+out, or to enable it for one process only, prefer the environment variable. On an Arc A770 with i915, this brings launching a trivial kernel and
+synchronizing down to about 12 µs, without the slow outliers.
+
+This is only worth it for a process that is limited by launch latency, and that has the GPU
+mostly to itself:
+
+- The GPU's scheduler sees a polling ring buffer as busy, so while a process has one, every
+  other process using the same GPU gets its work delayed by a time slice (1 ms with i915's
+  defaults) per such process, each time they take turns. The driver stops polling once the
+  process has been idle for a while, which it checks every 5 ms by default. Don't
+  enable it for many processes sharing a GPU, such as parallel test workers.
+- With i915, the driver uses a variant meant for kernel drivers without VM_BIND, which Intel
+  only enables for some integrated GPUs. It has to stop and restart the ring buffer when
+  memory is allocated or freed, which oneAPI.jl's memory pool mostly avoids.
+- It relies on debug settings of the driver (`NEOReadDebugKeys=1` and
+  `EnableDirectSubmission=1`), which oneAPI.jl sets while it initializes the driver, and
+  removes again so that child processes don't inherit them. With `NEOReadDebugKeys=1`, the
+  driver also reads any of its other debug settings from the environment. If either variable
+  is already set, oneAPI.jl leaves both alone.
+
+The driver reads those settings when it is loaded, so they can't be changed once oneAPI.jl
+has been initialized. If oneAPI.jl warns that the driver was already loaded, set the two
+environment variables before starting Julia instead.
+
 ## Common Performance Issues
 
 ### Issue 1: Too Many Small Kernels

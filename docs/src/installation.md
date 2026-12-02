@@ -81,6 +81,10 @@ using Preferences, UUIDs
 set_preferences!(UUID("8f75cd03-7ff8-4ecb-9b8f-daf728133b1b"), "precompile" => false)
 ```
 
+The `direct_submission` preference, which lowers the latency of launching kernels with some
+kernel drivers at a cost to other processes using the GPU, is described in the
+[Performance Guide](usage/performance.md#Launch-Latency-and-Direct-Submission).
+
 ## Using System Libraries (Advanced)
 
 !!! warning

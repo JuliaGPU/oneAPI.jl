@@ -15,8 +15,6 @@ import KernelInterface
 using LLVM, LLVM.IR, LLVM.Build, LLVM.Interop
 using Core: LLVMPtr
 
-import Libdl
-
 import IntelITT
 
 # Load both SPIR-V codegen back-ends: GPUCompiler resolves the tool from the target's
@@ -205,19 +203,10 @@ function __init__()
                 # ensure that the OpenCL loader finds the ICD files from our artifacts
                 ENV["OCL_ICD_FILENAMES"] = oneL0.NEO_jll.libigdrcl
 
-                # libsycl (loaded later for oneMKL) carries its own bundled Level Zero loader
-                # that rediscovers the NEO driver by dlopen'ing it by soname rather than
-                # reusing our JLL-loaded module. dlopen NEO here by full path so it is already
-                # resident in this process before libsycl loads: a later
-                # dlopen("libze_intel_gpu.so.1") then resolves to this module by soname without
-                # needing a search path. Required when no system NEO is installed.
-                #
-                # Don't extend LD_LIBRARY_PATH instead: glibc reads it only at startup, and
-                # child processes (precompile workers, `Pkg.test`) would inherit it. With a
-                # system NEO in e.g. /usr/lib, that directory then overrides every JLL's
-                # RUNPATH there (#778). A child that needs NEO loads oneAPI.jl, whose
-                # __init__ performs this dlopen itself.
-                Libdl.dlopen(oneL0.NEO_jll.libze_intel_gpu; throw_error = false)
+                # oneL0's initialization loads NEO itself. Don't extend LD_LIBRARY_PATH for
+                # child processes either: with a system NEO in e.g. /usr/lib, that directory
+                # would override every JLL's RUNPATH in precompile workers and `Pkg.test`
+                # (#778). A child that needs NEO loads oneAPI.jl, which loads NEO itself.
             end
         end
 

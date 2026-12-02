@@ -8,6 +8,8 @@ using Printf
 
 using Libdl
 
+import ..Preferences
+
 using GPUCompiler: ExceptionSite
 
 if Sys.iswindows()
@@ -191,6 +193,42 @@ function disable_broken_ldst_combine()
     return
 end
 
+# Direct submission makes NEO submit work by writing to a ring buffer the GPU polls, instead
+# of with a system call. Where the kernel driver lacks VM_BIND (upstream i915, so e.g. DG2
+# with i915), NEO only enables it for OpenVINO, so we offer to force it on through NEO's debug
+# keys (see the performance guide). NEO reads those when it is loaded, at the latest by
+# `zeInit`, so they have to be set before.
+const direct_submission_forced = Ref(false)
+
+# the driver libraries the Level Zero loader will use
+driver_libraries() = filter(!isempty, strip.(split(get(ENV, "ZE_ENABLE_ALT_DRIVERS", ""), ',')))
+
+# Returns the environment variables it set, for the caller to remove once NEO has read them,
+# so that child processes don't inherit them (and the preference decides for them too).
+function configure_direct_submission()
+    # precompilation doesn't need it, and shouldn't depend on the preference
+    ccall(:jl_generating_output, Cint, ()) == 0 || return String[]
+    pref = Preferences.load_preference(parentmodule(@__MODULE__), "direct_submission", false)
+    parse_env_bool("ONEAPI_DIRECT_SUBMISSION", pref) || return String[]
+    direct_submission_forced[] && return String[]
+    keys = ["NEOReadDebugKeys", "EnableDirectSubmission"]
+    # NEO's own settings take precedence
+    any(key -> haskey(ENV, key), keys) && return String[]
+    drivers = driver_libraries()
+    loaded = filter(lib -> Libdl.dlopen(lib, RTLD_NOLOAD; throw_error=false) !== nothing,
+                    drivers)
+    if !isempty(loaded)
+        @warn """Direct submission was requested, but the NEO driver has already been loaded,
+                 so it can't be enabled anymore. Set the environment variables
+                 `NEOReadDebugKeys=1` and `EnableDirectSubmission=1` before starting Julia
+                 instead.""" loaded
+    end
+    length(loaded) == length(drivers) && return String[]
+    foreach(key -> ENV[key] = "1", keys)
+    direct_submission_forced[] = true
+    return keys
+end
+
 function __init__()
     # precompilation processes only initialize the driver when a workload asks for it (see
     # `oneAPI.can_precompile`)
@@ -202,6 +240,7 @@ end
 # initialize the driver, setting `functional`. `quiet` doesn't report why it isn't functional.
 function initialize(; quiet::Bool=false)
     functional[] = false
+    forced = String[]
 
     # Driver handles are process-local, so nothing keyed on one may survive into another
     # process through a precompiled image.
@@ -237,30 +276,37 @@ function initialize(; quiet::Bool=false)
         if !haskey(ENV, "ZE_ENABLE_ALT_DRIVERS")
             ENV["ZE_ENABLE_ALT_DRIVERS"] = NEO_jll.libze_intel_gpu
         end
+
+        forced = configure_direct_submission()
+
+        # NEO_jll doesn't load NEO, so that it reads the settings above. Load it ourselves
+        # when the loader is to use it, so that libsycl (loaded later for oneMKL), which
+        # carries its own Level Zero loader that loads NEO by soname, finds this module
+        # also when no system NEO is installed.
+        if driver_libraries() == [NEO_jll.libze_intel_gpu]
+            Libdl.dlopen(NEO_jll.libze_intel_gpu, RTLD_LAZY | RTLD_DEEPBIND; throw_error=false)
+        end
     end
 
-    try
+    initialized = try
         zeInit(0)
+        true
     catch err
-        # Handle the specific case where no oneAPI device is available
-        if err isa ZeError && err.code == RESULT_ERROR_UNINITIALIZED
-            functional[] = false
-            return
-        end
-        # The driver could not open the GPU's render node: point at the usual fix rather
-        # than printing a backtrace.
         if err isa ZeError && err.code == RESULT_ERROR_INSUFFICIENT_PERMISSIONS
+            # The driver could not open the GPU's render node: point at the usual fix
+            # rather than printing a backtrace.
             quiet || @error """Failed to initialize oneAPI: no permission to access the GPU.
                                Make sure your user can read and write the GPU's render node in /dev/dri,
                                usually by joining the group that owns it (`render` on most systems)."""
-            functional[] = false
-            return
+        elseif !(err isa ZeError && err.code == RESULT_ERROR_UNINITIALIZED)
+            # For other errors, still report them as errors
+            quiet || @error "Failed to initialize oneAPI" exception=(err,catch_backtrace())
         end
-        # For other errors, still report them as errors
-        quiet || @error "Failed to initialize oneAPI" exception=(err,catch_backtrace())
-        functional[] = false
-        return
+        false
+    finally
+        foreach(key -> delete!(ENV, key), forced)
     end
+    initialized || return
 
     # Check if there are actually any drivers/devices available
     try
