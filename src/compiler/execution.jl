@@ -137,8 +137,8 @@ end
                                     compiler_kwargs::NamedTuple) where {F,launch}
     GC.@preserve f args begin
         kernel_f = kernel_convert(f)
-        kernel_args = map(kernel_convert, args)
-        kernel_tt = Tuple{map(Core.Typeof, kernel_args)...}
+        kernel_args = convert_arguments(args)
+        kernel_tt = Tuple{ntuple(i -> Core.Typeof(kernel_args[i]), Val(length(args)))...}
         kernel = zefunction(kernel_f, kernel_tt; compiler_kwargs...)
         if launch
             launch_managed(kernel, f, args; call_kwargs...)
@@ -217,6 +217,11 @@ Do not add methods to this function, but instead extend the underlying Adapt.jl 
 register methods for the the `oneAPI.KernelAdaptor` type.
 """
 kernel_convert(arg, refs=nothing) = adapt(KernelAdaptor(refs), arg)
+
+# unrolled, as `map` over a tuple of 32 or more elements isn't inferred, making the launch
+# dispatch and allocate for every argument
+@inline convert_arguments(args::Tuple, refs=nothing) =
+    ntuple(i -> kernel_convert(args[i], refs), Val(length(args)))
 
 
 ## abstract kernel functionality
@@ -510,7 +515,7 @@ end
                                 kwargs...)
     refs = DataRef[]
     source === nothing || kernel_convert(source, refs)
-    converted = map(arg -> kernel_convert(arg, refs), args)
+    converted = convert_arguments(args, refs)
     managed = Managed[ref[] for ref in refs]
     ret = GC.@preserve source args with_ownership(queue, managed) do
         call(kernel, converted; queue, roots=refs, kwargs...)
