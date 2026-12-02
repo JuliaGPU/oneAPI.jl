@@ -4,6 +4,11 @@ using oneAPI.oneL0
 # otherwise we risk loading multiple drivers, e.g., if a system driver is available.
 if oneL0.NEO_jll.is_available()
     @test endswith(oneL0.NEO_jll.libze_intel_gpu, ".1")
+
+    # child processes inherit LD_LIBRARY_PATH, where a system driver's directory would
+    # override the RUNPATH of every JLL (#778)
+    neo_libdir = dirname(oneL0.NEO_jll.libze_intel_gpu)
+    @test !in(neo_libdir, split(get(ENV, "LD_LIBRARY_PATH", ""), ':'))
 end
 
 
