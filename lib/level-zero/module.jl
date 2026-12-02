@@ -9,6 +9,7 @@ mutable struct ZeModule
     device::ZeDevice
 
     function ZeModule(ctx::ZeContext, dev::ZeDevice, image; build_flags="", log::Bool=true)
+        build_flags = join(filter(!isempty, [module_build_flags[], build_flags]), ' ')
         log_ref = if log
             log_ref = Ref{ze_module_build_log_handle_t}()
         else

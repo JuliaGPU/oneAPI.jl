@@ -85,6 +85,21 @@ Two mitigations apply on LTS:
 Reductions that include dimension 1 (`dims=(1,3)`, or a full reduction) keep a contiguous
 innermost axis and use the normal kernel.
 
+### IGC's load/store combining is disabled
+
+The LTS IGC miscompiles kernels that update a 2- or 4-byte aggregate in a loop, such as a
+`ComplexF16`, `Complex{Int16}` or `Complex{Int8}` accumulator: every work-item except the
+first of each group gets a wrong value, again without an error. Julia 1.13 generates code
+that triggers it (Julia 1.10 doesn't), and any kernel can be affected, including sparse
+`sum(A; dims)` with `ComplexF16` elements. The defect is in IGC's LdStCombine pass and was
+fixed in IGC 2.26.
+
+On LTS, oneAPI.jl turns that pass off by setting `IGC_EnableLdStCombine=0` before the first
+kernel is compiled, and passes the same setting in each module's build options so that
+kernels miscompiled earlier aren't reused from the driver's on-disk compiler cache. Setting
+`IGC_EnableLdStCombine` yourself takes precedence. Disabling the pass costs little: at most
+a few percent in the kernels we measured.
+
 ### Frees are synchronized against in-flight work
 
 NEO LTS advertises `ZE_extension_memory_free_policies` but does not honor its

@@ -1705,6 +1705,30 @@ end
     end
 end
 
+@testset "accumulating a small aggregate in a loop" begin
+    # Julia 1.13 doesn't scalarize the accumulator, and the LTS IGC then mixed up the lanes
+    # of 2- and 4-byte ones; see `oneL0.disable_broken_ldst_combine`. Only the first
+    # work-item of a group came out right, so this needs several per group.
+    function accumulate_slices!(out, vals)
+        i = get_global_id()
+        a = 3i - 2
+        v = @inbounds vals[a]
+        for k in (a + 1):(a + 2)
+            v += @inbounds vals[k]
+        end
+        @inbounds out[i] = v
+        return
+    end
+    types = Any[Complex{Int8}, Complex{Int16}, ComplexF32]
+    float16_supported && push!(types, ComplexF16)
+    @testset "$T" for T in types
+        vals = rand(T, 3 * 32)
+        out = oneArray{T}(undef, 32)
+        @oneapi items=32 accumulate_slices!(out, oneArray(vals))
+        @test Array(out) ≈ [sum(@view vals[(3i - 2):3i]) for i in 1:32]
+    end
+end
+
 @testset "device-side reinterpret to a stronger alignment" begin
     function kernel(y, a, offset)
         ptr = reinterpret(Core.LLVMPtr{Int32,AS.CrossWorkgroup}, pointer(a)) + offset

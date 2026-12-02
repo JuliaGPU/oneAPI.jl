@@ -142,8 +142,9 @@ const parameter_validation = Ref{Bool}()
 
 # Master switch for the Intel LTS-stack workarounds (driver/IGC quirks on the Aurora
 # LTS NEO 25.18 stack): the SPIR-V translator codegen path, strided-reduction
-# materialization, and command-queue drain-before-free. All such code paths are gated
-# on `LTS[]`, so with it disabled the package behaves like the upstream rolling stack.
+# materialization, command-queue drain-before-free, and disabling IGC's LdStCombine. All
+# such code paths are gated on `LTS[]`, so with it disabled the package behaves like the
+# upstream rolling stack.
 # Default OFF (rolling stack), matching upstream: an LTS deployment opts in with
 # `ONEAPI_LTS=1`. On Aurora that variable is set in the environment, and the GitHub
 # Actions self-hosted (Aurora) runner sets it in ci.yml; the rolling-stack buildkite
@@ -163,6 +164,31 @@ function parse_env_bool(name::AbstractString, default::Bool)
     val in ("0", "false", "no", "off") && return false
     @warn "Ignoring unrecognized boolean value for $name; using default" value = ENV[name] default
     return default
+end
+
+# The LTS IGC (2.11) miscompiles kernels that update a 2- or 4-byte aggregate (`ComplexF16`,
+# `Complex{Int8}`, ...) in a loop, returning wrong values for all but the first work-item:
+# its LdStCombine pass packs the fields of such values into one 32-bit lane, and copies of
+# those packed fields were emitted as if they weren't. Fixed in IGC 2.26
+# (intel/intel-graphics-compiler@15614f2), so the rolling stack isn't affected.
+#
+# IGC reads its settings once per process, at its first compilation, which may be of
+# another library's module, so the environment variable has to be set before any module is
+# built. The same setting is passed with every module too: NEO's on-disk compiler cache
+# doesn't key on the environment, only on the build flags, and would otherwise keep serving
+# kernels that were miscompiled before the workaround applied. If another library already
+# compiled through IGC in this process before oneAPI.jl initialized, the setting comes too
+# late. Turning the pass off costs little in our kernels.
+const module_build_flags = Ref("")
+function disable_broken_ldst_combine()
+    if LTS[] && !haskey(ENV, "IGC_EnableLdStCombine")
+        ENV["IGC_EnableLdStCombine"] = "0"
+    end
+    # derived from the environment every time, so that neither a package image nor a
+    # re-initialization carries it over
+    module_build_flags[] = get(ENV, "IGC_EnableLdStCombine", nothing) == "0" ?
+        "-igc_opts 'EnableLdStCombine=0'" : ""
+    return
 end
 
 function __init__()
@@ -242,6 +268,7 @@ function initialize(; quiet::Bool=false)
         return
     end
 
+    disable_broken_ldst_combine()
     validation_layer[] = parse(Bool, get(ENV, "ZE_ENABLE_VALIDATION_LAYER", "false"))
     parameter_validation[] = parse(Bool, get(ENV, "ZE_ENABLE_PARAMETER_VALIDATION", "false"))
     SCRATCH_HEDGE[] = parse_env_bool("ONEAPI_SCRATCH_HEDGE", true)
