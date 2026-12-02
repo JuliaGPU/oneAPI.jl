@@ -293,6 +293,9 @@ mutable struct oneStream
     # the SYCL queue wrapping `queue`, which oneMKL work is submitted to (a `syclQueue`)
     Base.@atomic sycl::Any
     mkl_dirty::Bool
+    # a stream for another device that this task submitted oneMKL work to, on memory
+    # recorded as used by this stream (see `sycl_queue`)
+    Base.@atomic mkl_foreign::Union{Nothing, oneStream}
     # high-water mark of per-thread spill (bytes) among kernels submitted to this
     # stream, maintained by the scratch hedge (see src/compiler/execution.jl)
     scratch_hwm::Int
@@ -329,7 +332,7 @@ function create_stream(ctx::ZeContext, dev::ZeDevice,
     slot = allocate_report_slot(ctx, dev, list)
     s = oneStream(ctx, dev, list, ReentrantLock(),
                   batching, nothing, Batch[], Batch[], 0, nothing, true, nothing, DataRef[],
-                  Batch[], nothing, nothing, nothing, false, 0, priority, slot,
+                  Batch[], nothing, nothing, nothing, false, nothing, 0, priority, slot,
                   Base.IdSet{ZeKernel}(), nothing)
     finalizer(release_report_slot, s)
     return register_stream!(ctx, dev, s)
@@ -727,13 +730,18 @@ end
 # wait for the oneMKL work on a stream's companion queue, returning a `SYCLError` for the
 # asynchronous errors it reported. waiting for the command queue first lets other tasks
 # run in the meantime; the SYCL queue is waited for to collect the errors.
-function wait_mkl(s::oneStream; blocking::Bool=false)
+function wait_mkl(s::oneStream; blocking::Bool=false, foreign::Bool=true)
+    err = nothing
+    f = Base.@atomic s.mkl_foreign
+    if foreign && f !== nothing
+        err = wait_mkl(f; blocking, foreign=false)
+    end
     q = Base.@atomic s.queue
-    q === nothing && return
+    q === nothing && return err
     blocking ? oneL0.synchronize(q) : oneL0.nonblocking_synchronize(q)
     sq = Base.@atomic s.sycl
-    sq === nothing && return
-    return SYCL.wait_errors(sq)
+    sq === nothing && return err
+    return something(err, SYCL.wait_errors(sq), Some(nothing))
 end
 
 function oneL0.synchronize(; blocking::Bool=false)
@@ -849,6 +857,26 @@ end
 # earlier calls reported since.
 function sycl_queue(queue)
     s = global_stream(queue.context, queue.device)
+    # the call's memory records the selected device's stream as its user (see
+    # `unsafe_convert(::Type{ZePtr}, ::oneArray)`). when the call is submitted to another
+    # device's stream, the selected one tracks that stream in `mkl_foreign`, so that waiting
+    # for it also waits for the call. only one stream is tracked, and calls on one stream
+    # aren't ordered with those on another, so switching streams first waits for the
+    # oneMKL work submitted to the other.
+    cur = queue.device == device() ? s : global_stream(queue.context, device())
+    prev = Base.@atomic cur.mkl_foreign
+    if cur !== s
+        if prev !== s
+            err = wait_mkl(cur)
+            err === nothing || throw(err)
+        end
+        mkl_boundary!(cur)
+        Base.@atomic cur.mkl_foreign = s
+    elseif prev !== nothing
+        err = wait_mkl(prev; foreign=false)
+        Base.@atomic cur.mkl_foreign = nothing
+        err === nothing || throw(err)
+    end
     mkl_boundary!(s)
     q = Base.@atomic s.sycl
     if q === nothing

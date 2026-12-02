@@ -165,6 +165,24 @@ end
     cmp(Z, abs.(fft(hX .* 2f0)))
 end
 
+@testset "plan used by another task" begin
+    # the plan executes on the queue of the task that created it, so it has to wait for
+    # the oneMKL work of the task using it. keep that busy with large products first.
+    X = gpu(rand(ComplexF32, 256))
+    hX = Array(X)
+    p = AbstractFFTs.plan_fft(X)
+    Y = fetch(Threads.@spawn begin
+        big = oneAPI.rand(Float32, 4096, 4096)
+        big_out = similar(big)
+        for _ in 1:8
+            oneAPI.oneMKL.gemm!('N', 'N', 1f0, big, big, 0f0, big_out)
+        end
+        oneAPI.oneMKL.scal!(length(X), 2f0 + 0im, X)
+        Array(p * X)
+    end)
+    @test Y ≈ fft(hX .* 2) rtol=MYRTOL
+end
+
 @testset "descriptor lifetime" begin
     FFTm = oneAPI.oneMKL.FFT
     X = rand(ComplexF32, 64, 8)

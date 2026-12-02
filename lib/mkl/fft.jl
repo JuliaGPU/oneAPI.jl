@@ -611,10 +611,19 @@ _rawptr(a::oneAPI.oneArray{T}) where T = reinterpret(Ptr{Cvoid}, pointer(a))
 
 # NOTE: plans capture their SYCL queue at construction and thus bypass `sycl_queue` —
 # the usual Julia → MKL ordering boundary — at execution time, so every _exec! method
-# must run `mkl_boundary!` itself before handing work to oneMKL.
+# must run `_boundary!` itself before handing work to oneMKL. A plan used by another task
+# than the one that created it submits to another queue than this task's, so that also
+# waits for this task's oneMKL work, whose calls return without waiting for it, as does
+# oneMKL work this task submitted to another device (see `sycl_queue`).
+function _boundary!(p)
+    s = oneAPI.global_stream(oneAPI.context(), oneAPI.device())
+    local_queue = (Base.@atomic s.sycl) === p.handle.queue
+    (local_queue && (Base.@atomic s.mkl_foreign) === nothing) || oneAPI.mkl_wait!(s)
+    oneAPI.mkl_boundary!(s)
+end
 
 function _exec!(p::cMKLFFTPlan{T, K, true}, X::oneAPI.oneArray{T}) where {T, K}
-    oneAPI.mkl_boundary!()
+    _boundary!(p)
     compute = K == MKLFFT_FORWARD ? onemklDftComputeForward : onemklDftComputeBackward
     for t in 0:(p.nloop - 1)
         off = t * p.loopstride * sizeof(T)
@@ -623,7 +632,7 @@ function _exec!(p::cMKLFFTPlan{T, K, true}, X::oneAPI.oneArray{T}) where {T, K}
     return X
 end
 function _exec!(p::cMKLFFTPlan{T,K,false}, X::oneAPI.oneArray{T}, Y::oneAPI.oneArray{T}) where {T,K}
-    oneAPI.mkl_boundary!()
+    _boundary!(p)
     compute = K == MKLFFT_FORWARD ? onemklDftComputeForwardOutOfPlace : onemklDftComputeBackwardOutOfPlace
     for t in 0:(p.nloop - 1)
         off = t * p.loopstride * sizeof(T)
@@ -634,12 +643,12 @@ end
 
 # Real forward
 function _exec!(p::rMKLFFTPlan{T,MKLFFT_FORWARD,false}, X::oneAPI.oneArray{T}, Y::oneAPI.oneArray{Complex{T}}) where T
-    oneAPI.mkl_boundary!()
+    _boundary!(p)
     st = onemklDftComputeForwardOutOfPlace(p.handle, _rawptr(X), _rawptr(Y)); st==0 || error("rfft failed ($st)"); Y
 end
 # Real inverse (complex -> real)
 function _exec!(p::rMKLFFTPlan{T,MKLFFT_INVERSE,false}, X::oneAPI.oneArray{T}, Y::oneAPI.oneArray{R}) where {R,T<:Complex{R}}
-    oneAPI.mkl_boundary!()
+    _boundary!(p)
     st = onemklDftComputeBackwardOutOfPlace(p.handle, _rawptr(X), _rawptr(Y)); st==0 || error("brfft failed ($st)"); Y
 end
 

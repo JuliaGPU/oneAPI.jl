@@ -19,6 +19,13 @@ C = A * B
 X = A \ B
 ```
 
+Like kernels, most dense oneMKL calls return as soon as their work is submitted, and later
+operations wait for it as needed. Calls that produce a value on the host wait for it: `dot`,
+`norm` and the factorizations whose `info` `cholesky`, `lu` and `bunchkaufman` check. The
+sparse and FFT functions also wait. An error that oneMKL reports after a call returned is
+thrown as a `SYCLError` by the task's next oneMKL call, or by the next operation that waits
+for the call's work, such as `synchronize()` or copying its result to the host.
+
 ## Sparse Linear Algebra
 
 oneAPI.jl supports sparse matrix operations via oneMKL's sparse BLAS functionality. These integrate with Julia's `SparseArrays` standard library.

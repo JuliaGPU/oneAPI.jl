@@ -4,6 +4,7 @@
 # dims, explicit nnz) introduced in 2025.3, so the generated sources require oneMKL 2025.3
 # or newer to build.
 import oneAPI_Support_Headers_jll
+using TOML
 
 include("generate_helpers.jl")
 
@@ -412,6 +413,44 @@ function format_decl(header)
   return String(take!(io))
 end
 
+# The Julia bindings' argument types (res/support.toml), as `wrap.jl` applies them.
+const binding_types = TOML.parsefile(joinpath(@__DIR__, "..", "res", "support.toml"))["api"]
+
+function binding_argtypes(fn)
+  haskey(binding_types, fn) && return get(binding_types[fn], "argtypes", Dict())
+  generic = "onemklX" * fn[8:end]
+  haskey(binding_types, generic) && return get(binding_types[generic], "argtypes", Dict())
+  return Dict()
+end
+
+# Whether a wrapper waits for the queue before returning. Most return as soon as oneMKL has
+# submitted its work, and oneAPI.jl orders that work with what comes next (see `sycl_queue`
+# and `mkl_wait!`). That relies on the Julia binding passing every pointer as a `ZePtr`,
+# which records the task's stream as the user of the memory, or as a `Ref` to a scalar that
+# the wrapper dereferences (marked `§` in `header`). Other wrappers wait: those taking host pointers (e.g. the
+# scalar result of `dot`, or the parameter arrays of the grouped batch routines), the
+# sparse routines, whose matrix handles refer to memory the binding doesn't see, and the
+# factorizations returning `info` to LinearAlgebra.
+function waits_for_queue(header, name, library)
+  occursin("scratchpad_size", name) && return false
+  library == "sparse" && return true
+  name in ("potrf", "getrf", "sytrf") && return true
+  fn = match(r" (onemkl\w+)\(", header)[1]
+  occursin("_batch", fn) && !endswith(fn, "_batch_strided") && return true
+
+  argtypes = binding_argtypes(fn)
+  params = split(split(split(header, "(")[2], ")")[1], ",")
+  for (i, param) in enumerate(params)
+    typ = get(argtypes, string(i), "")
+    if occursin("*", param)
+      startswith(typ, "ZePtr") || return true
+    elseif occursin("§", param)
+      startswith(typ, "Ref{") || return true
+    end
+  end
+  return false
+end
+
 # Turn one parsed signature into the C function signature and the implementation body
 # (the text between the braces), so the caller can compose plain or version-guarded
 # definitions.
@@ -463,6 +502,8 @@ function cpp_wrapper(header, name, version, type_routine, template, library)
       parameters = replace(parameters, Regex(", $type ([A-Za-z0-9_]+)") => SubstitutionString(", convert(\\1)"))
     end
 
+    wait = waits_for_queue(header, name, library) ? "      device_queue->val.wait_and_throw();\n" : ""
+
     # Pass scalars (e.g. alpha/beta inputs) as references instead of values
     header = replace(header, "§" => "*")
     parameters = replace(parameters, ", §" => ", *")
@@ -491,11 +532,11 @@ function cpp_wrapper(header, name, version, type_routine, template, library)
         catch_clause = library == "lapack" ? lapack_catch : sycl_catch
         write(body, "   try {\n")
         write(body, "      auto status = oneapi::mkl::$library::$variant$name<$type>($parameters, {});\n")
-        write(body, "      device_queue->val.wait_and_throw();\n")
+        write(body, wait)
         write(body, "   } $catch_clause\n")
       end
       if occursin("scratchpad_size", name)
-        write(body, "   int64_t scratchpad_size = oneapi::mkl::$library::$variant$name<$type>($parameters);\n   device_queue->val.wait_and_throw();\n")
+        write(body, "   int64_t scratchpad_size = oneapi::mkl::$library::$variant$name<$type>($parameters);\n")
       end
     else
       if !(name ∈ void_output)
@@ -505,19 +546,16 @@ function cpp_wrapper(header, name, version, type_routine, template, library)
           catch_clause = library == "lapack" ? lapack_catch : sycl_catch
           write(body, "   try {\n")
           write(body, "      auto status = oneapi::mkl::$library::$variant$name($parameters, {});\n")
-          write(body, "      device_queue->val.wait_and_throw();\n")
+          write(body, wait)
           write(body, "   } $catch_clause\n")
         else
           write(body, "   auto status = oneapi::mkl::$library::$variant$name($parameters, {});\n")
-          if has_queue
-            write(body, "   device_queue->val.wait_and_throw();\n")
-          end
         end
       else
         if occursin("device_queue", parameters)
           write(body, "   try {\n")
           write(body, "      oneapi::mkl::$library::$variant$name($parameters);\n")
-          write(body, "      device_queue->val.wait_and_throw();\n")
+          write(body, wait)
           write(body, "   } $sycl_catch\n")
         else
           write(body, "   oneapi::mkl::$library::$variant$name($parameters);\n")
