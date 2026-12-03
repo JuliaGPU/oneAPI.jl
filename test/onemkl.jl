@@ -2112,6 +2112,31 @@ end
             end
         end
 
+        @testset "eigen -- eigvals" begin
+            @testset "$wrapper, uplo = $uplo" for wrapper in (elty <: Real ? (Symmetric, Hermitian) : (Hermitian,)),
+                                                  uplo in (:L, :U)
+                A = rand(elty,n,n)
+                B = A + A'
+                # only the triangle named by `uplo` may be read
+                C = copy(B)
+                uplo == :U ? (C[n,1] = 42) : (C[1,n] = 42)
+                d_C = oneMatrix(C)
+                F = eigen(wrapper(d_C, uplo))
+                @test F.values isa oneVector{real(elty)}
+                @test F.vectors isa oneMatrix{elty}
+                @test collect(F.values) ≈ eigvals(wrapper(B, uplo))
+                @test B ≈ collect(F.vectors * Diagonal(F.values) * F.vectors')
+                # the input is left as it was
+                @test collect(d_C) == C
+                @test collect(eigvals(wrapper(d_C, uplo))) ≈ eigvals(wrapper(B, uplo))
+
+                F = eigen(wrapper(d_C, uplo); sortby = abs)
+                @test collect(F.values) ≈ eigvals(wrapper(B, uplo); sortby = abs)
+                @test B ≈ collect(F.vectors * Diagonal(F.values) * F.vectors')
+                @test collect(eigvals(wrapper(d_C, uplo); sortby = abs)) ≈ eigvals(wrapper(B, uplo); sortby = abs)
+            end
+        end
+
         @testset "sygvd! -- hegvd!" begin
             A = rand(elty,m,m)
             B = rand(elty,m,m)
