@@ -19,7 +19,9 @@ GPUArrays.blas_dot(x::oneStridedVecOrDenseMat{T}, y::oneStridedVecOrDenseMat{T})
     dotc(length(x), x, y)
 GPUArrays.blas_dotu(x::oneStridedVecOrDenseMat{T}, y::oneStridedVecOrDenseMat{T}) where {T<:Union{ComplexF16,onemklComplex}} =
     dotu(length(x), x, y)
-GPUArrays.blas_nrm2(x::oneStridedVecOrDenseMat{<:Union{Float16,ComplexF16,onemklFloat}}) = nrm2(length(x), x)
+# oneMKL's nrm2 loses subnormal single-precision elements, which GPUArrays' generic norm
+# rescales, so only use it for half precision (as CUDA.jl does)
+GPUArrays.blas_nrm2(x::oneStridedVecOrDenseMat{<:Union{Float16,ComplexF16}}) = nrm2(length(x), x)
 GPUArrays.blas_asum(x::oneStridedVecOrDenseMat{<:onemklFloat}) = asum(length(x), x)
 GPUArrays.blas_axpy!(α::Number, x::oneStridedVecOrDenseMat{T}, y::oneStridedVecOrDenseMat{T}) where {T<:Union{onemklHalf,onemklFloat}} =
     axpy!(length(x), α, x, y)
