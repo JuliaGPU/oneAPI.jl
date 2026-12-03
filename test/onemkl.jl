@@ -2201,7 +2201,9 @@ end
     n = 4
     # the first n rows can be addressed by BLAS, every other row can't
     @testset "$T, rows $rows" for T in intersect(eltypes, [Float32, Float64, ComplexF32]), rows in (1:n, 1:2:2n)
-        v(X) = view(X, rows, 1:n)
+        # the CPU reference uses copies: before 1.10.13, LinearAlgebra rejects these views
+        # or passes them to LAPACK as if they were contiguous
+        v(X) = X isa oneArray ? view(X, rows, 1:n) : X[rows, 1:n]
 
         A = rand(T, 2n, 2n)
         for i in 1:n
@@ -2234,7 +2236,7 @@ end
         end
 
         @testset "vector $vrows" for vrows in (1:n, 1:2:2n, n:-1:1)
-            w(x) = view(x, vrows)
+            w(x) = x isa oneArray ? view(x, vrows) : x[vrows]
             b = rand(T, 2n)
             @test testf((A, b) -> UpperTriangular(v(A)) \ w(b), A, b)
             @test testf((A, b) -> LowerTriangular(v(A))' \ w(b), A, b)
