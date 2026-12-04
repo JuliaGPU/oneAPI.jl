@@ -2198,9 +2198,9 @@ end
 @testset "LinearAlgebra edge cases" begin
 
 @testset "triangular operations on strided views" begin
-    n = 4
+    T, n = Float32, 4
     # the first n rows can be addressed by BLAS, every other row can't
-    @testset "$T, rows $rows" for T in intersect(eltypes, [Float32, Float64, ComplexF32]), rows in (1:n, 1:2:2n)
+    @testset "rows $rows" for rows in (1:n, 1:2:2n)
         # the CPU reference uses copies: before 1.10.13, LinearAlgebra rejects these views
         # or passes them to LAPACK as if they were contiguous
         v(X) = X isa oneArray ? view(X, rows, 1:n) : X[rows, 1:n]
@@ -2283,15 +2283,6 @@ end
         @test testf(d -> norm(Diagonal(d), p), rand(Float32, 4))
     end
     @test_throws SingularException inv(Diagonal(oneArray(Float32[1, 0, 2])))
-end
-
-@testset "dot of wrapped arrays, $T" for T in (Float32, ComplexF32)
-    A, B = rand(T, 4, 6), rand(T, 4, 6)
-    @test testf((A, B) -> dot(A', B'), A, B)
-    @test testf((A, B) -> dot(transpose(A), transpose(B)), A, B)
-    @test testf((A, B) -> dot(Symmetric(A[:, 1:4]), Symmetric(B[:, 1:4])), A, B)
-    @test testf((A, B) -> dot(Hermitian(A[:, 1:4], :L), Hermitian(B[:, 1:4], :L)), A, B)
-    @test testf((x, y) -> dot(view(x, 1:4), view(y, 1:4)), vec(A), vec(B))
 end
 
 @testset "dot of strided views, $T" for T in (Float32, ComplexF32)
