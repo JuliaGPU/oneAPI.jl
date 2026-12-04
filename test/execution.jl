@@ -1864,3 +1864,23 @@ end
         @test_skip "sub-group size 32 is not supported"
     end
 end
+
+@testset "local memory under --check-bounds=no" begin
+    # local memory used to fail when `aligned_sizeof` wasn't constant-folded
+    code = """
+    using oneAPI
+    function local_kernel!(a)
+        i = get_local_id()
+        s = oneLocalArray(Float32, 64)
+        s[i] = a[i]
+        barrier(0)
+        a[i] = s[i] + 1f0
+        return
+    end
+    a = oneAPI.ones(Float32, 64)
+    @oneapi items=64 local_kernel!(a)
+    print(sum(Array(a)))
+    """
+    cmd = `$(Base.julia_cmd()) --check-bounds=no --project=$(Base.active_project()) -e $code`
+    @test read(cmd, String) == "128.0"
+end
