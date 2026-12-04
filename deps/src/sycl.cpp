@@ -61,13 +61,32 @@ extern "C" int syclQueueCreate(syclQueue_t *obj, syclContext_t context,
     auto sycl_ownership =
         keep_ownership ? sycl::ext::oneapi::level_zero::ownership::keep
                        : sycl::ext::oneapi::level_zero::ownership::transfer;
+    // oneMKL calls are submitted without dependencies, so they must execute in order
     auto sycl_queue_input =
         sycl::backend_input_t<sycl::backend::ext_oneapi_level_zero,
-                              sycl::queue>{queue, device->val, sycl_ownership};
+                              sycl::queue>{queue, device->val, sycl_ownership,
+                                           {sycl::property::queue::in_order()}};
+
+    // the wrappers don't wait for the queue, so record asynchronous errors for
+    // syclQueueWait and syclQueueCheck to report, instead of having the default
+    // handler terminate the process
+    auto errors = std::make_shared<syclAsyncErrors>();
+    auto handler = [errors](sycl::exception_list exceptions) {
+        std::lock_guard<std::mutex> guard(errors->lock);
+        for (auto &e : exceptions) {
+            try {
+                std::rethrow_exception(e);
+            } catch (const std::exception &ex) {
+                errors->messages.push_back(ex.what());
+            } catch (...) {
+                errors->messages.push_back("unknown exception");
+            }
+        }
+    };
 
     auto sycl_queue = sycl::make_queue<sycl::backend::ext_oneapi_level_zero>(
-        sycl_queue_input, context->val);
-    *obj = new syclQueue_st({sycl_queue});
+        sycl_queue_input, context->val, handler);
+    *obj = new syclQueue_st({sycl_queue, errors});
     return 0;
 }
 
@@ -76,9 +95,50 @@ extern "C" int syclQueueDestroy(syclQueue_t obj) {
     return 0;
 }
 
+static int pending_errors(syclQueue_t obj) {
+    std::lock_guard<std::mutex> guard(obj->errors->lock);
+    return obj->errors->messages.size();
+}
+
+// wait for all work on the queue, returning the number of asynchronous errors that
+// have not been taken yet
 extern "C" int syclQueueWait(syclQueue_t obj) {
-    obj->val.wait();
-    return 0;
+    try {
+        obj->val.wait();
+        obj->val.throw_asynchronous();
+    } catch (const std::exception &e) {
+        std::lock_guard<std::mutex> guard(obj->errors->lock);
+        obj->errors->messages.push_back(e.what());
+    }
+    return pending_errors(obj);
+}
+
+// like syclQueueWait, but without waiting
+extern "C" int syclQueueCheck(syclQueue_t obj) {
+    try {
+        obj->val.throw_asynchronous();
+    } catch (const std::exception &e) {
+        std::lock_guard<std::mutex> guard(obj->errors->lock);
+        obj->errors->messages.push_back(e.what());
+    }
+    return pending_errors(obj);
+}
+
+// take the oldest asynchronous error, copying its message into `buf` (truncated and
+// NUL-terminated); returns the length of the full message, or -1 without errors
+extern "C" int64_t syclQueueTakeError(syclQueue_t obj, char *buf, size_t len) {
+    std::lock_guard<std::mutex> guard(obj->errors->lock);
+    auto &messages = obj->errors->messages;
+    if (messages.empty())
+        return -1;
+    std::string message = messages.front();
+    messages.erase(messages.begin());
+    if (len > 0) {
+        size_t n = std::min(len - 1, message.size());
+        message.copy(buf, n);
+        buf[n] = '\0';
+    }
+    return message.size();
 }
 
 extern "C" int syclEventCreate(syclEvent_t *obj, syclContext_t context,

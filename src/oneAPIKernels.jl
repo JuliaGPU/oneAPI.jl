@@ -465,10 +465,6 @@ function KI.priority!(::oneAPIBackend, prio::Symbol)
     new_stream = oneAPI.create_stream(ctx, dev, priority_enum)
     task_local_storage((:oneStream, ctx, dev), new_stream)
 
-    # the cached SYCL queue wraps the old stream's companion queue; drop it so the next
-    # oneMKL call recreates it against the new stream (the old one was just drained)
-    delete!(task_local_storage(), (:SYCLQueue, ctx, dev))
-
     return nothing
 end
 

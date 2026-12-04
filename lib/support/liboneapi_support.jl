@@ -62,6 +62,15 @@ function syclQueueWait(obj)
     @ccall liboneapi_support.syclQueueWait(obj::syclQueue_t)::Cint
 end
 
+function syclQueueCheck(obj)
+    @ccall liboneapi_support.syclQueueCheck(obj::syclQueue_t)::Cint
+end
+
+function syclQueueTakeError(obj, buf, len)
+    @ccall liboneapi_support.syclQueueTakeError(obj::syclQueue_t, buf::Ptr{Cchar},
+                                                len::Csize_t)::Int64
+end
+
 mutable struct syclEvent_st end
 
 const syclEvent_t = Ptr{syclEvent_st}

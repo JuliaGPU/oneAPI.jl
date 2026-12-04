@@ -31,6 +31,11 @@ end
 # load for a symbol that only the rebuilt binary exports and turn the crash into a clear error.
 const _sparse_abi_ok = Ref(false)
 
+# Likewise, only a support library whose oneMKL wrappers return without waiting reports
+# asynchronous errors (`syclQueueCheck`, `syclQueueTakeError`). Older ones wait for every
+# call, and leave nothing to report.
+const _async_errors_ok = Ref(false)
+
 function _check_sparse_abi()
     _sparse_abi_ok[] && return
     error(
@@ -56,6 +61,8 @@ function __init__()
     if handle !== nothing
         _sparse_abi_ok[] =
             Libdl.dlsym(handle, :onemklSsparse_set_csc_data; throw_error = false) !== nothing
+        _async_errors_ok[] =
+            Libdl.dlsym(handle, :syclQueueTakeError; throw_error = false) !== nothing
     end
 end
 

@@ -2308,4 +2308,67 @@ end
 
 end
 
+@testset "asynchronous execution" begin
+    # most wrappers return once oneMKL has submitted its work. keep the companion queue
+    # busy with large products, and check whether a call returns before they complete.
+    T = Float32
+    queue = oneAPI.global_queue(oneAPI.context(), oneAPI.device())
+    big = oneAPI.rand(T, 4096, 4096)
+    big_out = similar(big)
+    function returns_early(f)
+        f(); oneAPI.synchronize()   # compile and allocate first
+        for _ in 1:8
+            mul!(big_out, big, big)
+        end
+        f()
+        early = !Base.isdone(queue)
+        oneAPI.synchronize()
+        return early
+    end
+
+    n = 32
+    A = oneArray(rand(T, n, n))
+    B = oneArray(rand(T, n, n))
+    C = oneArray(rand(T, n, n))
+    L = oneArray(Matrix(LowerTriangular(rand(T, n, n))) + n*I)
+    S = oneArray(Matrix(Hermitian(rand(T, n, n))) + n*I)
+    F = cholesky(Hermitian(S, :L)).factors
+    x = oneArray(rand(T, n))
+    @test returns_early(() -> oneMKL.gemm!('N', 'N', one(T), A, B, zero(T), C))
+    @test returns_early(() -> mul!(C, A, B))
+    @test returns_early(() -> oneMKL.syrk!('L', 'N', one(T), A, zero(T), C))
+    @test returns_early(() -> oneMKL.trsm!('L', 'L', 'N', 'N', one(T), L, B))
+    @test returns_early(() -> oneMKL.potrs!('L', F, B))
+    # host results, and the factorizations returning `info`, wait
+    @test !returns_early(() -> dot(x, x))
+    @test !returns_early(() -> oneMKL._potrf!('L', S))
+
+    # chains of dependent calls, read back from this task and from another one
+    hA = Array(A)
+    function chain()
+        X, Y = copy(A), similar(A)
+        for _ in 1:20
+            oneMKL.gemm!('N', 'N', T(1/n), X, A, zero(T), Y)
+            X, Y = Y, X
+        end
+        return X
+    end
+    hX = copy(hA)
+    for _ in 1:20
+        hX = T(1/n) * hX * hA
+    end
+    @test Array(chain()) ≈ hX rtol=1e-3
+    X = chain()
+    @test fetch(Threads.@spawn Array(X)) ≈ hX rtol=1e-3
+
+    # failures are reported when the factorization runs after queued work
+    D = Matrix{T}(I, n, n)
+    D[3, 3] = -1
+    for _ in 1:4
+        mul!(big_out, big, big)
+    end
+    @test_throws PosDefException cholesky(Hermitian(oneArray(D), :L))
+    @test !issuccess(cholesky(Hermitian(oneArray(D), :L); check = false))
+end
+
 end # oneMKL tests

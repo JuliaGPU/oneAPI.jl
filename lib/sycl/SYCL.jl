@@ -6,7 +6,7 @@ using ..oneL0
 
 using ..Support
 
-export syclPlatform, syclDevice, syclContext, syclQueue, syclEvent
+export syclPlatform, syclDevice, syclContext, syclQueue, syclEvent, SYCLError
 
 mutable struct syclPlatform
   handle::syclPlatform_t
@@ -78,6 +78,41 @@ end
 
 Base.unsafe_convert(::Type{syclQueue_t}, queue::syclQueue) =
   queue.handle
+
+"""
+    SYCLError
+
+An asynchronous error reported by a SYCL queue, e.g. by oneMKL work that failed after the
+call that submitted it returned.
+"""
+struct SYCLError <: Exception
+  msg::String
+end
+
+Base.showerror(io::IO, err::SYCLError) = print(io, "SYCLError: ", err.msg)
+
+# collect the asynchronous errors a queue reported, of which there are `n`
+function take_errors(queue::syclQueue, n::Integer)
+  n == 0 && return nothing
+  msgs = String[]
+  buf = Vector{UInt8}(undef, 1024)
+  while syclQueueTakeError(queue, buf, length(buf)) >= 0
+    push!(msgs, GC.@preserve buf unsafe_string(pointer(buf)))
+  end
+  # another task may have taken them in the meantime
+  isempty(msgs) && return nothing
+  return SYCLError(join(msgs, "\n"))
+end
+
+# wait for the work on a queue, returning a `SYCLError` if it reported errors
+wait_errors(queue::syclQueue) = take_errors(queue, syclQueueWait(queue))
+
+# wait for the work on a queue, leaving its errors to be reported by `wait_errors`
+wait_quietly(queue::syclQueue) = (syclQueueWait(queue); nothing)
+
+# return a `SYCLError` if the queue reported errors, without waiting for it
+check_errors(queue::syclQueue) =
+  Support._async_errors_ok[] ? take_errors(queue, syclQueueCheck(queue)) : nothing
 
 mutable struct syclEvent
   handle::syclEvent_t

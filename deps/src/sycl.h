@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 #include <level_zero/ze_api.h>
 
@@ -27,6 +28,8 @@ int syclQueueCreate(syclQueue_t *obj, syclContext_t context, syclDevice_t device
                     ze_command_queue_handle_t queue, int keep_ownership);
 int syclQueueDestroy(syclQueue_t obj);
 int syclQueueWait(syclQueue_t obj);
+int syclQueueCheck(syclQueue_t obj);
+int64_t syclQueueTakeError(syclQueue_t obj, char *buf, size_t len);
 
 typedef struct syclEvent_st *syclEvent_t;
 int syclEventCreate(syclEvent_t *obj, syclContext_t context,

@@ -111,9 +111,10 @@ end
 # Allocate a one-element buffer for a scalar oneMKL output (nrm2, dot, asum, iamax,
 # iamin). These are written by the device but consumed on the host, so we place them in
 # host USM: oneMKL writes straight into host-visible memory and we read the value with a
-# plain load, instead of allocating a device buffer and copying it back. The C wrappers
-# synchronize the queue before returning, so the result is readable as soon as the
-# `ccall` does.
+# plain load, instead of allocating a device buffer and copying it back. Reading the
+# result waits for the oneMKL call: the wrappers whose bindings pass it as a `ZePtr`
+# record the task's stream as its user, and those passing it as a host pointer (as a
+# `RefOrZeRef`) wait for the queue before returning.
 function scalar_result(::Type{T}) where {T}
     res = oneArray{T, 1, oneL0.HostBuffer}(undef, 1)
     res[1] = zero(T)
