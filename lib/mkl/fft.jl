@@ -162,23 +162,23 @@ end
 function plan_inv(p::cMKLFFTPlan{T,MKLFFT_FORWARD,inplace,N,R,B}) where {T,inplace,N,R,B}
     q = cMKLFFTPlan{T, MKLFFT_INVERSE, inplace, N, R, B}(p.handle, p.sz, p.osz, p.realdomain, p.region, p.nloop, p.loopstride, p.buffer, p)
     p.pinv = q
-    ScaledPlan(q, 1/normalization_factor(p.sz, p.region))
+    ScaledPlan(q, normalization(real(T), p.sz, p.region))
 end
 function plan_inv(p::cMKLFFTPlan{T,MKLFFT_INVERSE,inplace,N,R,B}) where {T,inplace,N,R,B}
     q = cMKLFFTPlan{T, MKLFFT_FORWARD, inplace, N, R, B}(p.handle, p.sz, p.osz, p.realdomain, p.region, p.nloop, p.loopstride, p.buffer, p)
     p.pinv = q
-    ScaledPlan(q, 1/normalization_factor(p.sz, p.region))
+    ScaledPlan(q, normalization(real(T), p.sz, p.region))
 end
 
 function plan_inv(p::rMKLFFTPlan{T,MKLFFT_FORWARD,inplace,N,R,B}) where {T,inplace,N,R,B}
     q = rMKLFFTPlan{T,MKLFFT_INVERSE,inplace,N,R,B}(p.handle,p.sz,p.osz,:brfft,p.region,p.buffer,p)
     p.pinv = q
-    ScaledPlan(q, 1/normalization_factor(p.sz, p.region))
+    ScaledPlan(q, normalization(real(T), p.sz, p.region))
 end
 function plan_inv(p::rMKLFFTPlan{T,MKLFFT_INVERSE,inplace,N,R,B}) where {T,inplace,N,R,B}
     q = rMKLFFTPlan{T,MKLFFT_FORWARD,inplace,N,R,B}(p.handle,p.sz,p.osz,:rfft,p.region,p.buffer,p)
     p.pinv = q
-    ScaledPlan(q, 1/normalization_factor(p.sz, p.region))
+    ScaledPlan(q, normalization(real(T), p.sz, p.region))
 end
 
 function Base.show(io::IO, p::MKLFFTPlan{T,K,inplace}) where {T,K,inplace}
