@@ -80,6 +80,11 @@ end
     kernel(a) = return
     bar(a) = @oneapi kernel(a)
     @inferred bar(oneArray([1]))
+
+    # also with 32 or more arguments, where `map` over a tuple isn't inferred
+    many(args...) = return
+    baz(args) = @oneapi many(args...)
+    @inferred baz(ntuple(_ -> oneArray([1]), 40))
 end
 
 
