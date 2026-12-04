@@ -541,3 +541,48 @@ system_driver = !startswith(NEO_jll.libze_intel_gpu, NEO_jll.artifact_dir)
 @test success(pipeline(cmd, stdout=stdout, stderr=stderr)) skip=system_driver
 
 end
+
+@testset "direct submission" begin
+
+# NEO reads the debug keys that force direct submission when it is loaded, so oneAPI.jl can
+# only set them if NEO isn't loaded yet; otherwise it warns. NEO_jll loads it itself unless
+# it was built not to. Either way, the keys aren't passed on to child processes, and the GPU
+# has to remain usable.
+function run_direct_submission(preload::Bool)
+    script = """
+        import NEO_jll
+        loaded = NEO_jll.libze_intel_gpu_handle != C_NULL
+        if $preload
+            Base.Libc.Libdl.dlopen(NEO_jll.libze_intel_gpu)
+            loaded = true
+        end
+        using oneAPI
+        oneAPI.functional() || error("oneAPI is not functional")
+        forced = oneAPI.oneL0.direct_submission_forced[]
+        forced == !loaded || error("direct submission forced: \$forced, NEO loaded: \$loaded")
+        any(key -> haskey(ENV, key), ["NEOReadDebugKeys", "EnableDirectSubmission"]) &&
+            error("NEO's debug keys were left in the environment")
+        a = oneArray(Float32[1, 2])
+        a .+= 1
+        Array(a) == Float32[2, 3] || error("wrong result")
+        print(loaded)
+    """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+    # use our NEO, which the preload case loads
+    cmd = addenv(cmd, "ONEAPI_DIRECT_SUBMISSION" => "1", "ZE_ENABLE_ALT_DRIVERS" => nothing,
+                 "NEOReadDebugKeys" => nothing, "EnableDirectSubmission" => nothing)
+    out, err = IOBuffer(), IOBuffer()
+    proc = run(pipeline(ignorestatus(cmd); stdout=out, stderr=err))
+    log = String(take!(err))
+    success(proc) || (print(stderr, log); error("direct submission test process failed"))
+    loaded = parse(Bool, String(take!(out)))
+    return loaded, occursin("NEO driver has already been loaded", log)
+end
+
+loaded, warned = run_direct_submission(false)
+@test warned == loaded
+
+loaded, warned = run_direct_submission(true)
+@test loaded && warned
+
+end
