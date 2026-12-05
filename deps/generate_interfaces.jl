@@ -1,8 +1,7 @@
-# The wrappers are generated from the oneMKL headers pinned in Project.toml (2026.1.0).
-# The generated C interface is identical to the one produced from the 2025.3.1 headers
-# (the toolkit of the Intel GPU LTS stack): the sparse setters use the wide ABI (64-bit
-# dims, explicit nnz) introduced in 2025.3, so the generated sources require oneMKL 2025.3
-# or newer to build.
+# The wrappers are generated from the oneMKL headers pinned in Project.toml. The generated
+# C interface is identical to the one produced from the 2025.3.1 headers (the toolkit of
+# the Intel GPU LTS stack): the sparse setters use the wide ABI (64-bit dims, explicit nnz)
+# introduced in 2025.3, so the generated sources require oneMKL 2025.3 or newer to build.
 import oneAPI_Support_Headers_jll
 using TOML
 
@@ -50,8 +49,14 @@ function generate_headers(library::String, filename::Vector{String}; pattern::St
   # the sparse headers are inconsistent about the handle parameter name across versions
   # (spMat/spmat); normalize so identical functions compare equal across header sets
   cpp_headers = replace(cpp_headers, "spMat" => "spmat")
+  # oneMKL 2026.2 marks the sycl::buffer APIs deprecated; the generator only emits USM
+  # wrappers, but parses some declarations from the buffer headers
+  cpp_headers = replace(cpp_headers, r"\bONEMKL_SYCL_BUFFER_DEPRECATED\b[ \t]*" => "")
   cpp_headers = replace(cpp_headers, "; \\" => ";")
   cpp_headers = replace(cpp_headers, ")\n\n" => ");\n\n")
+  # macro bodies that end without a semicolon, directly followed by the next definition
+  # (as in the oneMKL 2026.2 sparse headers' _BUF/_USM declaration pairs)
+  cpp_headers = replace(cpp_headers, ")\n#define" => ");\n#define")
   cpp_headers = replace(cpp_headers, "\\\n" => "\n")
   cpp_headers = replace(cpp_headers, "sycl::event\n" => "sycl::event ")
   headers = ""
@@ -83,6 +88,8 @@ function generate_headers(library::String, filename::Vector{String}; pattern::St
     (library == "sparse") && occursin("omatconvert", header) && !bool && continue  # SPARSE routine
     (library == "sparse") && occursin("omatadd", header) && !bool && continue  # SPARSE routine
     occursin("gemm_bias", header) && continue  # BLAS routine
+    # new in oneMKL 2026.2; skipped so that the sources keep building against 2025.3 (LTS)
+    occursin("gemmtr(", header) && continue  # BLAS routine
     occursin("getri_batch", header) && occursin("ldainv", header) && continue  # LAPACK routine
 
     # Check if the routine is a template
