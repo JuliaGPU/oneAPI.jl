@@ -33,7 +33,10 @@ compiler = "$(headers_version.major).$(headers_version.minor)"
 
 # get scratch directories
 conda_dir = get_scratch!(oneAPI, "conda-$toolkit")
-install_dir = get_scratch!(oneAPI, "deps")
+# one install directory per checkout, so that building in one doesn't replace the library
+# that other checkouts (e.g. worktrees) have been configured to use
+checkout = dirname(@__DIR__)
+install_dir = get_scratch!(oneAPI, "deps-$(string(hash(checkout); base=62))")
 rm(install_dir; recursive=true)
 
 # get build directory
