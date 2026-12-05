@@ -25,9 +25,11 @@ import oneAPI_Support_Headers_jll
 
 oneAPI = Base.UUID("8f75cd03-7ff8-4ecb-9b8f-daf728133b1b")
 
-# the Conda toolkit version tracks the headers JLL the wrappers were generated from
+# the Conda toolkit version tracks the headers JLL the wrappers were generated from. the
+# compiler's patch releases don't follow oneMKL's, so it only matches the minor version.
 headers_version = pkgversion(oneAPI_Support_Headers_jll)
 toolkit = "$(headers_version.major).$(headers_version.minor).$(headers_version.patch)"
+compiler = "$(headers_version.major).$(headers_version.minor)"
 
 # get scratch directories
 conda_dir = get_scratch!(oneAPI, "conda-$toolkit")
@@ -67,7 +69,7 @@ if !isfile(joinpath(conda_dir, "condarc-julia.yml"))
     touch(joinpath(conda_dir, "conda-meta", "history"))
 end
 Conda.add_channel("https://software.repos.intel.com/python/conda/", conda_dir)
-Conda.add(["dpcpp_linux-64=$toolkit", "mkl-devel-dpcpp=$toolkit"], conda_dir)
+Conda.add(["dpcpp_linux-64=$compiler", "mkl-devel-dpcpp=$toolkit"], conda_dir)
 
 Conda.list(conda_dir)
 
