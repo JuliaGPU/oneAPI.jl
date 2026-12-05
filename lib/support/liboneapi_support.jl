@@ -2663,6 +2663,53 @@ function onemklZgeqrf(device_queue, m, n, a, lda, tau, scratchpad, scratchpad_si
                                           scratchpad_size::Int64)::Cint
 end
 
+function onemklCgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
+                                    batch_size, scratchpad, scratchpad_size)
+    @ccall liboneapi_support.onemklCgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
+                                                        n::Int64, a::Ptr{ComplexF32},
+                                                        lda::Int64, stride_a::Int64,
+                                                        tau::Ptr{ComplexF32},
+                                                        stride_tau::Int64,
+                                                        batch_size::Int64,
+                                                        scratchpad::Ptr{ComplexF32},
+                                                        scratchpad_size::Int64)::Cint
+end
+
+function onemklDgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
+                                    batch_size, scratchpad, scratchpad_size)
+    @ccall liboneapi_support.onemklDgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
+                                                        n::Int64, a::Ptr{Cdouble},
+                                                        lda::Int64, stride_a::Int64,
+                                                        tau::Ptr{Cdouble},
+                                                        stride_tau::Int64,
+                                                        batch_size::Int64,
+                                                        scratchpad::Ptr{Cdouble},
+                                                        scratchpad_size::Int64)::Cint
+end
+
+function onemklSgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
+                                    batch_size, scratchpad, scratchpad_size)
+    @ccall liboneapi_support.onemklSgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
+                                                        n::Int64, a::Ptr{Cfloat},
+                                                        lda::Int64, stride_a::Int64,
+                                                        tau::Ptr{Cfloat}, stride_tau::Int64,
+                                                        batch_size::Int64,
+                                                        scratchpad::Ptr{Cfloat},
+                                                        scratchpad_size::Int64)::Cint
+end
+
+function onemklZgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
+                                    batch_size, scratchpad, scratchpad_size)
+    @ccall liboneapi_support.onemklZgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
+                                                        n::Int64, a::Ptr{ComplexF32},
+                                                        lda::Int64, stride_a::Int64,
+                                                        tau::Ptr{ComplexF32},
+                                                        stride_tau::Int64,
+                                                        batch_size::Int64,
+                                                        scratchpad::Ptr{ComplexF32},
+                                                        scratchpad_size::Int64)::Cint
+end
+
 function onemklCgesvd(device_queue, jobu, jobvt, m, n, a, lda, s, u, ldu, vt, ldvt,
                       scratchpad, scratchpad_size)
     @ccall liboneapi_support.onemklCgesvd(device_queue::syclQueue_t, jobu::onemklJobsvd,
@@ -4365,53 +4412,6 @@ function onemklZpotrs_batch_strided(device_queue, uplo, n, nrhs, a, lda, stride_
                                                         lda::Int64, stride_a::Int64,
                                                         b::Ptr{ComplexF32}, ldb::Int64,
                                                         stride_b::Int64, batch_size::Int64,
-                                                        scratchpad::Ptr{ComplexF32},
-                                                        scratchpad_size::Int64)::Cint
-end
-
-function onemklSgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
-                                    batch_size, scratchpad, scratchpad_size)
-    @ccall liboneapi_support.onemklSgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
-                                                        n::Int64, a::Ptr{Cfloat},
-                                                        lda::Int64, stride_a::Int64,
-                                                        tau::Ptr{Cfloat}, stride_tau::Int64,
-                                                        batch_size::Int64,
-                                                        scratchpad::Ptr{Cfloat},
-                                                        scratchpad_size::Int64)::Cint
-end
-
-function onemklDgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
-                                    batch_size, scratchpad, scratchpad_size)
-    @ccall liboneapi_support.onemklDgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
-                                                        n::Int64, a::Ptr{Cdouble},
-                                                        lda::Int64, stride_a::Int64,
-                                                        tau::Ptr{Cdouble},
-                                                        stride_tau::Int64,
-                                                        batch_size::Int64,
-                                                        scratchpad::Ptr{Cdouble},
-                                                        scratchpad_size::Int64)::Cint
-end
-
-function onemklCgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
-                                    batch_size, scratchpad, scratchpad_size)
-    @ccall liboneapi_support.onemklCgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
-                                                        n::Int64, a::Ptr{ComplexF32},
-                                                        lda::Int64, stride_a::Int64,
-                                                        tau::Ptr{ComplexF32},
-                                                        stride_tau::Int64,
-                                                        batch_size::Int64,
-                                                        scratchpad::Ptr{ComplexF32},
-                                                        scratchpad_size::Int64)::Cint
-end
-
-function onemklZgeqrf_batch_strided(device_queue, m, n, a, lda, stride_a, tau, stride_tau,
-                                    batch_size, scratchpad, scratchpad_size)
-    @ccall liboneapi_support.onemklZgeqrf_batch_strided(device_queue::syclQueue_t, m::Int64,
-                                                        n::Int64, a::Ptr{ComplexF32},
-                                                        lda::Int64, stride_a::Int64,
-                                                        tau::Ptr{ComplexF32},
-                                                        stride_tau::Int64,
-                                                        batch_size::Int64,
                                                         scratchpad::Ptr{ComplexF32},
                                                         scratchpad_size::Int64)::Cint
 end
@@ -6534,10 +6534,10 @@ function onemklZsparse_set_csr_data_64(device_queue, spmat, nrows, ncols, nnz, i
                                                            values::ZePtr{ComplexF64})::Cint
 end
 
-function onemklSsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, index, col_ptr,
+function onemklSsparse_set_csc_data(device_queue, spmat, nrows, ncols, nnz, index, col_ptr,
                                     row_ind, values)
     @ccall liboneapi_support.onemklSsparse_set_csc_data(device_queue::syclQueue_t,
-                                                        spMat::matrix_handle_t,
+                                                        spmat::matrix_handle_t,
                                                         nrows::Int64, ncols::Int64,
                                                         nnz::Int64, index::onemklIndex,
                                                         col_ptr::Ptr{Int32},
@@ -6545,10 +6545,10 @@ function onemklSsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, inde
                                                         values::Ptr{Cfloat})::Cint
 end
 
-function onemklSsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, index,
+function onemklSsparse_set_csc_data_64(device_queue, spmat, nrows, ncols, nnz, index,
                                        col_ptr, row_ind, values)
     @ccall liboneapi_support.onemklSsparse_set_csc_data_64(device_queue::syclQueue_t,
-                                                           spMat::matrix_handle_t,
+                                                           spmat::matrix_handle_t,
                                                            nrows::Int64, ncols::Int64,
                                                            nnz::Int64, index::onemklIndex,
                                                            col_ptr::Ptr{Int64},
@@ -6556,10 +6556,10 @@ function onemklSsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, i
                                                            values::Ptr{Cfloat})::Cint
 end
 
-function onemklDsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, index, col_ptr,
+function onemklDsparse_set_csc_data(device_queue, spmat, nrows, ncols, nnz, index, col_ptr,
                                     row_ind, values)
     @ccall liboneapi_support.onemklDsparse_set_csc_data(device_queue::syclQueue_t,
-                                                        spMat::matrix_handle_t,
+                                                        spmat::matrix_handle_t,
                                                         nrows::Int64, ncols::Int64,
                                                         nnz::Int64, index::onemklIndex,
                                                         col_ptr::Ptr{Int32},
@@ -6567,10 +6567,10 @@ function onemklDsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, inde
                                                         values::Ptr{Cdouble})::Cint
 end
 
-function onemklDsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, index,
+function onemklDsparse_set_csc_data_64(device_queue, spmat, nrows, ncols, nnz, index,
                                        col_ptr, row_ind, values)
     @ccall liboneapi_support.onemklDsparse_set_csc_data_64(device_queue::syclQueue_t,
-                                                           spMat::matrix_handle_t,
+                                                           spmat::matrix_handle_t,
                                                            nrows::Int64, ncols::Int64,
                                                            nnz::Int64, index::onemklIndex,
                                                            col_ptr::Ptr{Int64},
@@ -6578,10 +6578,10 @@ function onemklDsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, i
                                                            values::Ptr{Cdouble})::Cint
 end
 
-function onemklCsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, index, col_ptr,
+function onemklCsparse_set_csc_data(device_queue, spmat, nrows, ncols, nnz, index, col_ptr,
                                     row_ind, values)
     @ccall liboneapi_support.onemklCsparse_set_csc_data(device_queue::syclQueue_t,
-                                                        spMat::matrix_handle_t,
+                                                        spmat::matrix_handle_t,
                                                         nrows::Int64, ncols::Int64,
                                                         nnz::Int64, index::onemklIndex,
                                                         col_ptr::Ptr{Int32},
@@ -6589,10 +6589,10 @@ function onemklCsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, inde
                                                         values::Ptr{ComplexF32})::Cint
 end
 
-function onemklCsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, index,
+function onemklCsparse_set_csc_data_64(device_queue, spmat, nrows, ncols, nnz, index,
                                        col_ptr, row_ind, values)
     @ccall liboneapi_support.onemklCsparse_set_csc_data_64(device_queue::syclQueue_t,
-                                                           spMat::matrix_handle_t,
+                                                           spmat::matrix_handle_t,
                                                            nrows::Int64, ncols::Int64,
                                                            nnz::Int64, index::onemklIndex,
                                                            col_ptr::Ptr{Int64},
@@ -6600,10 +6600,10 @@ function onemklCsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, i
                                                            values::Ptr{ComplexF32})::Cint
 end
 
-function onemklZsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, index, col_ptr,
+function onemklZsparse_set_csc_data(device_queue, spmat, nrows, ncols, nnz, index, col_ptr,
                                     row_ind, values)
     @ccall liboneapi_support.onemklZsparse_set_csc_data(device_queue::syclQueue_t,
-                                                        spMat::matrix_handle_t,
+                                                        spmat::matrix_handle_t,
                                                         nrows::Int64, ncols::Int64,
                                                         nnz::Int64, index::onemklIndex,
                                                         col_ptr::Ptr{Int32},
@@ -6611,10 +6611,10 @@ function onemklZsparse_set_csc_data(device_queue, spMat, nrows, ncols, nnz, inde
                                                         values::Ptr{ComplexF32})::Cint
 end
 
-function onemklZsparse_set_csc_data_64(device_queue, spMat, nrows, ncols, nnz, index,
+function onemklZsparse_set_csc_data_64(device_queue, spmat, nrows, ncols, nnz, index,
                                        col_ptr, row_ind, values)
     @ccall liboneapi_support.onemklZsparse_set_csc_data_64(device_queue::syclQueue_t,
-                                                           spMat::matrix_handle_t,
+                                                           spmat::matrix_handle_t,
                                                            nrows::Int64, ncols::Int64,
                                                            nnz::Int64, index::onemklIndex,
                                                            col_ptr::Ptr{Int64},
@@ -6862,42 +6862,42 @@ function onemklXsparse_release_omatadd_descr(device_queue, omatadd_desc)
                                                                  omatadd_desc::omatadd_descr_t)::Cint
 end
 
-function onemklXsparse_omatcopy(device_queue, transpose_val, spMat_in, spMat_out)
+function onemklXsparse_omatcopy(device_queue, transpose_val, spmat_in, spmat_out)
     @ccall liboneapi_support.onemklXsparse_omatcopy(device_queue::syclQueue_t,
                                                     transpose_val::onemklTranspose,
-                                                    spMat_in::matrix_handle_t,
-                                                    spMat_out::matrix_handle_t)::Cint
+                                                    spmat_in::matrix_handle_t,
+                                                    spmat_out::matrix_handle_t)::Cint
 end
 
-function onemklXsparse_sort_matrix(device_queue, spMat)
+function onemklXsparse_sort_matrix(device_queue, spmat)
     @ccall liboneapi_support.onemklXsparse_sort_matrix(device_queue::syclQueue_t,
-                                                       spMat::matrix_handle_t)::Cint
+                                                       spmat::matrix_handle_t)::Cint
 end
 
-function onemklSsparse_update_diagonal_values(device_queue, spMat, length, new_diag_values)
+function onemklSsparse_update_diagonal_values(device_queue, spmat, length, new_diag_values)
     @ccall liboneapi_support.onemklSsparse_update_diagonal_values(device_queue::syclQueue_t,
-                                                                  spMat::matrix_handle_t,
+                                                                  spmat::matrix_handle_t,
                                                                   length::Int64,
                                                                   new_diag_values::ZePtr{Cfloat})::Cint
 end
 
-function onemklDsparse_update_diagonal_values(device_queue, spMat, length, new_diag_values)
+function onemklDsparse_update_diagonal_values(device_queue, spmat, length, new_diag_values)
     @ccall liboneapi_support.onemklDsparse_update_diagonal_values(device_queue::syclQueue_t,
-                                                                  spMat::matrix_handle_t,
+                                                                  spmat::matrix_handle_t,
                                                                   length::Int64,
                                                                   new_diag_values::ZePtr{Cdouble})::Cint
 end
 
-function onemklCsparse_update_diagonal_values(device_queue, spMat, length, new_diag_values)
+function onemklCsparse_update_diagonal_values(device_queue, spmat, length, new_diag_values)
     @ccall liboneapi_support.onemklCsparse_update_diagonal_values(device_queue::syclQueue_t,
-                                                                  spMat::matrix_handle_t,
+                                                                  spmat::matrix_handle_t,
                                                                   length::Int64,
                                                                   new_diag_values::ZePtr{ComplexF32})::Cint
 end
 
-function onemklZsparse_update_diagonal_values(device_queue, spMat, length, new_diag_values)
+function onemklZsparse_update_diagonal_values(device_queue, spmat, length, new_diag_values)
     @ccall liboneapi_support.onemklZsparse_update_diagonal_values(device_queue::syclQueue_t,
-                                                                  spMat::matrix_handle_t,
+                                                                  spmat::matrix_handle_t,
                                                                   length::Int64,
                                                                   new_diag_values::ZePtr{ComplexF64})::Cint
 end
