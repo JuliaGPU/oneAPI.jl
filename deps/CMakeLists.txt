@@ -17,15 +17,16 @@ add_library(oneapi_support SHARED
 )
 
 target_link_libraries(oneapi_support
-  mkl_sycl
-  # DFT component libraries needed for oneMKL DFT template instantiations
+  # only the oneMKL domains that are wrapped, rather than all of them through `mkl_sycl`
+  mkl_sycl_blas
+  mkl_sycl_lapack
+  mkl_sycl_sparse
   mkl_sycl_dft
-  mkl_cdft_core
+  # the host libraries, which the SYCL domains expect to be loaded
   mkl_intel_ilp64
   mkl_sequential
   mkl_core
   sycl
-  OpenCL
 
   # XXX: we don't want to link against this plugin, but otherwise the run-time
   #      loader doesn't find it (since it's located in the non-global Conda
