@@ -46,7 +46,7 @@ SPIRVIntrinsics 1.6.
   so a 32×32 `gemm!` takes 11 instead of 75 µs back to back on an Arc A770; errors are
   reported as a `SYCLError` by a later oneMKL call or whatever waits for the work. Calls
   that return a value to the host, and most LAPACK factorizations, still wait. This needs
-  a oneAPI_Support_jll build newer than 0.11.0; with 0.11.0, calls keep waiting
+  oneAPI_Support_jll 0.11.1 or later; with 0.11.0, calls keep waiting
   ([#791](https://github.com/JuliaGPU/oneAPI.jl/pull/791)).
 - Matrix products, triangular operations and BLAS 1 functions go through GPUArrays' BLAS
   hooks, as in CUDA.jl and AMDGPU.jl, which use oneMKL where it applies and generic
