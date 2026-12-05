@@ -14,19 +14,10 @@ end
 Pkg.activate(@__DIR__)
 Pkg.instantiate()
 
-using Git, Scratch, Dates
+using Git, TOML
 
-oneAPI = Base.UUID("8f75cd03-7ff8-4ecb-9b8f-daf728133b1b")
-
-# get scratch directories
-support_dir = get_scratch!(oneAPI, "support")
-
-# is this a full-fledged check-out?
-if isdir(joinpath(@__DIR__), "..", ".git")
-    # determine latest change to the wrappers
-    deps_timestamp = parse(Int, read(`$(git()) -C $(@__DIR__) log -1 --format=%ct src`, String))
-    @info "Latest change to the wrappers: $(unix2datetime(deps_timestamp))"
-
+# is this a full-fledged check-out? (in a worktree, .git is a file)
+if ispath(joinpath(@__DIR__, "..", ".git"))
     # find out which version of oneAPI_Support_jll we are using
     Pkg.activate(joinpath(@__DIR__, ".."))
     Pkg.instantiate()
@@ -34,31 +25,41 @@ if isdir(joinpath(@__DIR__), "..", ".git")
     filter!(deps) do dep
         dep.name == "oneAPI_Support_jll"
     end
-    library_version = only(deps).version
-    @info "oneAPI_Support_jll version: $(library_version)"
+    jll = only(deps)
+    @info "oneAPI_Support_jll version: $(jll.version)"
 
-    # compare to the JLL's tags
-    jll_tags = mktempdir() do dir
-        if !isdir(joinpath(support_dir, ".git"))
-            run(`$(git()) clone -q https://github.com/JuliaBinaryWrappers/oneAPI_Support_jll.jl $dir`)
-        else
-            run(`$(git()) -C $dir fetch -q`)
-        end
-        tags = Dict{String,Int}()
-        for line in eachline(`$(git()) -C $dir tag --format "%(refname:short) %(creatordate:unix)"`)
-            tag, timestamp = split(line)
-            tags[tag] = parse(Int, timestamp)
-        end
-        tags
+    # the JLL's README lists the oneAPI.jl revision it was built from
+    readme_path = joinpath(jll.source, "README.md")
+    readme = isfile(readme_path) ? read(readme_path, String) : ""
+    m = match(r"https://github.com/JuliaGPU/oneAPI.jl \(revision: `([0-9a-f]{40})`\)", readme)
+    source = m === nothing ? nothing : m[1]
+    @info "oneAPI_Support_jll was built from oneAPI.jl revision $(something(source, "(unknown)"))"
+
+    # compare the sources of the library with that revision
+    repo = dirname(@__DIR__)
+    inputs = ["deps/src", "deps/CMakeLists.txt", "deps/Project.toml"]
+    if source !== nothing && !success(`$(git()) -C $repo cat-file -e "$(source)^{commit}"`)
+        success(`$(git()) -C $repo fetch -q origin $source`)
     end
-    jll_timestamp = jll_tags["oneAPI_Support-v$(library_version)"]
-    @info "oneAPI_Support_jll timestamp: $(unix2datetime(jll_timestamp))"
+    up_to_date = source !== nothing &&
+                 success(`$(git()) -C $repo cat-file -e "$(source)^{commit}"`) &&
+                 success(`$(git()) -C $repo diff --quiet $source -- $inputs`)
 
-    if deps_timestamp > jll_timestamp
-        @info "Wrappers have changed since the last JLL build. Building the support library locally."
-        include(joinpath(@__DIR__, "build_local.jl"))
+    if up_to_date
+        @info "The support library's sources have not changed since the JLL was built. Using the JLL's support library."
+        # forget a library that an earlier local build in this checkout configured
+        for dir in (repo, joinpath(repo, "test"))
+            prefs = joinpath(dir, "LocalPreferences.toml")
+            isfile(prefs) || continue
+            toml = TOML.parsefile(prefs)
+            if haskey(toml, "oneAPI_Support_jll")
+                delete!(toml, "oneAPI_Support_jll")
+                open(io -> TOML.print(io, toml), prefs, "w")
+            end
+        end
     else
-        @info "Wrappers have not changed since the last JLL build. Using the JLL's support library."
+        @info "The support library's sources have changed since the JLL was built. Building the support library locally."
+        include(joinpath(@__DIR__, "build_local.jl"))
     end
 else
     @warn """oneAPI.jl source code is not checked-out from Git.
