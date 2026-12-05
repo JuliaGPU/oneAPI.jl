@@ -942,16 +942,15 @@ end
     end
 
     # arguments below the limit that IGC fails to fit in registers ("Kernel inputs exceed
-    # total register size" on PVC) are passed through memory when the build fails. on
-    # Gen12 (Iris Xe), a debug build of IGC aborts on that failure (an assertion on the
-    # vISA compile status in `CEncoder::Compile`) instead of reporting it.
-    igc = oneL0.NEO_jll.libigc_jll.host_platform
-    if igc === nothing || get(igc.tags, "debug", "false") != "true"
-        t = ntuple(i -> UInt8(i % 7), 1976)
-        out = oneArray(zeros(Int, 1))
-        @oneapi large_arg_sum!(out, t)
-        @test Array(out)[] == sum(Int, t)
-    end
+    # total register size") are passed through memory when the build fails. before
+    # libigc_jll 2.41.5+8, debug builds of IGC aborted on that failure on Gen12 (Iris Xe)
+    # instead of reporting it (intel/intel-graphics-compiler#497).
+    t = ntuple(i -> UInt8(i % 7), 1976)
+    out = oneArray(zeros(Int, 1))
+    k = @oneapi launch=false large_arg_sum!(out, t)
+    @test k.spill !== nothing
+    launch(large_arg_sum!, 1, out, t)
+    @test Array(out)[] == sum(Int, t)
 
     # launches with different values, and the same ones again, without waiting for the
     # previous launches: each must see its own value. more values than the device copies
