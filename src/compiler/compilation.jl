@@ -15,7 +15,8 @@ Cached compilation results for a oneAPI kernel job, managed by
 `image` (SPIR-V bytes), `entry` and `exception_sites` after codegen, and `kernels` after the
 session-local link onto a Level Zero module. The first three are session-portable (cached
 through precompilation); `kernels` is session-local and never populated during
-precompilation.
+precompilation. `param_spill`, the arguments the kernel takes through memory, is cached
+along with the image it describes.
 `image === nothing` identifies a job that has not been compiled yet.
 
 `kernels` is a small linear cache of `(ZeContext, ZeDevice, ZeKernel)` tuples. The cache
@@ -29,8 +30,9 @@ mutable struct oneAPIResults
     image::Union{Nothing, Vector{UInt8}}                    # SPIR-V binary
     entry::Union{Nothing, String}
     exception_sites::Vector{GPUCompiler.ExceptionSite}
+    param_spill::Union{Nothing, GPUCompiler.ParamSpillPlan} # arguments passed through memory
     kernels::Vector{Tuple{ZeContext, ZeDevice, ZeKernel}}   # session-local; linear-scanned
-    oneAPIResults() = new(nothing, nothing, GPUCompiler.ExceptionSite[],
+    oneAPIResults() = new(nothing, nothing, GPUCompiler.ExceptionSite[], nothing,
                           Tuple{ZeContext, ZeDevice, ZeKernel}[])
 end
 
@@ -214,7 +216,7 @@ function _atomics_capabilities(dev, properties; supports_fp16, supports_fp64)
 end
 
 @noinline function _compiler_config(dev; kernel=true, name=nothing, always_inline=false,
-                                    sub_group_size=nothing,
+                                    sub_group_size=nothing, kernel_param_budget=nothing,
                                     debug_level=Base.JLOptions().debug_level, kwargs...)
     properties = oneL0.module_properties(dev)
     support = eltype_support(dev)
@@ -255,18 +257,23 @@ end
     atomics = _atomics_capabilities(dev, properties; supports_fp16, supports_fp64)
 
     # create GPUCompiler objects
+    # Level Zero supports generic pointers, which kernels need to pass arguments they take
+    # through memory (see `kernel_param_budget`) to functions that aren't inlined
     target = SPIRVCompilerTarget(; backend, extensions = extensions_str, atomics,
                                    supports_fp16, supports_fp64, supports_bfloat16,
-                                   driver = :intel, kwargs...)
+                                   supports_generic_pointers = true, driver = :intel,
+                                   kwargs...)
     params = oneAPICompilerParams(; sub_group_size)
-    CompilerConfig(target, params; kernel, name, always_inline, debug_level)
+    CompilerConfig(target, params; kernel, name, always_inline, debug_level,
+                   kernel_param_budget)
 end
 
-# run inference + LLVM codegen + SPIR-V emission. returns `(image, entry, exception_sites)`,
-# all session-portable so they survive precompilation when stored on a cached `CodeInstance`.
+# run inference + LLVM codegen + SPIR-V emission. returns `(image, entry, exception_sites,
+# param_spill)`, all session-portable so they survive precompilation when stored on a cached
+# `CodeInstance`.
 function compile_to_obj(@nospecialize(job::CompilerJob))
     return GPUCompiler.compile(:obj, job) do asm, meta
-        (image = asm, entry = meta.entry.name, meta.exception_sites)
+        (image = asm, entry = meta.entry.name, meta.exception_sites, meta.param_spill)
     end
 end
 

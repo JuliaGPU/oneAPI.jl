@@ -29,7 +29,8 @@ if _precompile_lts ? SPIRV_LLVM_Translator_jll.is_available() :
                 target = SPIRVCompilerTarget(;
                     backend = (_precompile_lts ? :khronos : :llvm),
                     extensions = "", supports_fp16 = true,
-                    supports_fp64, supports_bfloat16 = false, driver = :intel,
+                    supports_fp64, supports_bfloat16 = false,
+                    supports_generic_pointers = true, driver = :intel,
                 )
                 params = oneAPICompilerParams()
                 config = CompilerConfig(target, params; kernel=true, name=nothing,
