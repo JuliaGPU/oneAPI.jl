@@ -20,7 +20,7 @@ if haskey(ENV, "BUILDKITE")
     run(`buildkite-agent annotate 'Using a locally-built support library; A bump of oneAPI_Support_jll is required before releasing this packages.' --style 'warning' --context 'ctx-deps'`)
 end
 
-using Scratch, Preferences, CMake_jll, Ninja_jll, oneAPI_Level_Zero_Headers_jll
+using Scratch, Preferences, SHA, CMake_jll, Ninja_jll, oneAPI_Level_Zero_Headers_jll
 import oneAPI_Support_Headers_jll
 
 oneAPI = Base.UUID("8f75cd03-7ff8-4ecb-9b8f-daf728133b1b")
@@ -33,7 +33,10 @@ compiler = "$(headers_version.major).$(headers_version.minor)"
 
 # get scratch directories
 conda_dir = get_scratch!(oneAPI, "conda-$toolkit")
-install_dir = get_scratch!(oneAPI, "deps")
+# one install directory per checkout, so that building in one doesn't replace the library
+# that other checkouts (e.g. worktrees) have been configured to use
+checkout = dirname(@__DIR__)
+install_dir = get_scratch!(oneAPI, "deps-$(bytes2hex(sha1(realpath(checkout)))[1:12])")
 rm(install_dir; recursive=true)
 
 # get build directory
