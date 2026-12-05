@@ -839,6 +839,145 @@ end
 
 ############################################################################################
 
+# Arguments whose total size exceeds the device's `maxArgumentsSize` (2048 bytes on current
+# Intel GPUs, which IGC refuses to build kernels beyond) are passed through memory (#497).
+# Every element is read back, so that a truncated or garbled argument is detected.
+function large_arg_copy!(out, t)
+    i = get_global_id()
+    if i <= length(t)
+        @inbounds out[i] = t[i]
+    end
+    return
+end
+function large_arg_add!(out, a, b)
+    i = get_global_id()
+    if i <= length(out)
+        @inbounds out[i] = a[i] + b[i]
+    end
+    return
+end
+function large_arg_column!(out, t, j)
+    i = get_global_id()
+    if i <= length(t)
+        @inbounds out[i, j] = t[i]
+    end
+    return
+end
+struct LargeArgWithArray{A}
+    data::NTuple{1024, Float32}
+    out::A
+end
+Adapt.@adapt_structure LargeArgWithArray
+function large_arg_through_struct!(s)
+    i = get_global_id()
+    if i <= length(s.data)
+        @inbounds s.out[i] = 2 * s.data[i]
+    end
+    return
+end
+large_arg_many(args...) = return
+large_arg_first(t) = t[1]
+function large_arg_sum!(out, t)
+    s = 0
+    for i in 1:length(t)
+        s += t[i]
+    end
+    out[1] = s
+    return
+end
+
+@testset "large arguments" begin
+    limit = oneL0.module_properties(device()).maxArgumentsSize
+    launch(f, n, args...) = @oneapi items=min(n, 256) groups=cld(n, 256) f(args...)
+
+    # small arguments are passed by value
+    out = oneArray(zeros(Float32, 4))
+    k = @oneapi launch=false large_arg_copy!(out, (1f0, 2f0, 3f0, 4f0))
+    @test k.spill === nothing
+
+    # around the limit, after the hidden kernel state and the output vector. (arguments
+    # that fit can still be spilled, if IGC fails to fit them in registers.)
+    vec_size = sizeof(typeof(oneAPI.kernel_convert(out)))
+    fitting = (limit - sizeof(oneAPI.KernelState) - vec_size) ÷ sizeof(Float32)
+    for N in (fitting, fitting + 1, 1024, 4096, 8192)
+        t = ntuple(i -> Float32(i) + 0.5f0, N)
+        out = oneArray(zeros(Float32, N))
+        k = @oneapi launch=false large_arg_copy!(out, t)
+        N > fitting && @test k.spill !== nothing
+        launch(large_arg_copy!, N, out, t)
+        @test Array(out) == collect(t)
+    end
+
+    # several large arguments, only spilling as many as needed
+    a = ntuple(i -> Float32(i), 1024)
+    b = ntuple(i -> Float32(-2i), 1024)
+    out = oneArray(zeros(Float32, 1024))
+    k = @oneapi launch=false large_arg_add!(out, a, b)
+    @test k.spill.mask == [false, false, true, true]
+    launch(large_arg_add!, 1024, out, a, b)
+    @test Array(out) == collect(a) .+ collect(b)
+    c = ntuple(i -> Float32(3i), 360)
+    out = oneArray(zeros(Float32, 360))
+    k = @oneapi launch=false large_arg_add!(out, a, c)
+    @test k.spill.mask == [false, false, true, false]
+    launch(large_arg_add!, 360, out, a, c)
+    @test Array(out) == collect(a)[1:360] .+ collect(c)
+
+    # a large struct holding an array that the kernel writes to
+    t = ntuple(i -> Float32(i) / 4, 1024)
+    out = oneArray(zeros(Float32, 1024))
+    launch(large_arg_through_struct!, 1024, LargeArgWithArray(t, out))
+    @test Array(out) == 2 .* collect(t)
+
+    # a closure capturing a large value
+    let captured = ntuple(i -> Float32(7i), 2048)
+        out = oneArray(zeros(Float32, 2048))
+        f = function (o)
+            i = get_global_id()
+            @inbounds o[i] = captured[i]
+            return
+        end
+        @oneapi items=256 groups=8 f(out)
+        @test Array(out) == collect(captured)
+    end
+
+    # arguments below the limit that IGC fails to fit in registers ("Kernel inputs exceed
+    # total register size" on PVC) are passed through memory when the build fails. on
+    # Gen12 (Iris Xe), a debug build of IGC aborts on that failure (an assertion on the
+    # vISA compile status in `CEncoder::Compile`) instead of reporting it.
+    igc = oneL0.NEO_jll.libigc_jll.host_platform
+    if igc === nothing || get(igc.tags, "debug", "false") != "true"
+        t = ntuple(i -> UInt8(i % 7), 1976)
+        out = oneArray(zeros(Int, 1))
+        @oneapi large_arg_sum!(out, t)
+        @test Array(out)[] == sum(Int, t)
+    end
+
+    # launches with different values, and the same ones again, without waiting for the
+    # previous launches: each must see its own value. more values than the device copies
+    # that are cached, so that copies are evicted while launches may still use them.
+    n, m = 1024, oneAPI.MAX_ARGUMENT_BUFFERS + 8
+    out = oneArray(zeros(Float32, n, 2m))
+    vals = [ntuple(i -> Float32(i + 2048 * j), n) for j in 1:m]
+    for j in 1:m
+        launch(large_arg_column!, n, out, vals[j], j)
+    end
+    for j in m:-1:1     # the most recent first, so that these hit the cache
+        launch(large_arg_column!, n, out, vals[j], m + j)
+    end
+    expected = reduce(hcat, collect.(vals))
+    @test Array(out) == hcat(expected, expected)
+
+    # arguments that don't fit, also when passing the large ones through memory
+    nargs = cld(limit, sizeof(Int))
+    @test_throws "exceeds the device's limit" @oneapi launch=false large_arg_many(ntuple(identity, nargs)...)
+
+    # kernels passing arguments through memory are validated like any other
+    @test_throws oneAPI.GPUCompiler.KernelError @oneapi launch=false large_arg_first(ntuple(Float32, 1024))
+end
+
+############################################################################################
+
 # A chain of N live accumulators forces the register allocator to spill once N exceeds
 # the register file (256 spills on both PVC and DG2); the reversed index in the update
 # keeps every element live across the chain, and everything is unrolled through Val so
