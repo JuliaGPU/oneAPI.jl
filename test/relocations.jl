@@ -1,8 +1,16 @@
-# the callee returns a box whose type tag is a Julia value, which the `isa` reads: the
-# kernel reads it from its relocation table (and the callee is inlined to reach the table)
+# the `isa` reads the boxed result's type tag from the relocation table
 @noinline reloc_produce(cond::Bool, value::Int32) = cond ? value : 1.5f0
 function reloc_consume(out, cond::Bool, value::Int32)
     x = reloc_produce(cond, value)
+    @inbounds out[1] = x isa Float32 ? x : 0f0
+    return
+end
+
+# relocations (and boxed constants under `:bake`) require inlining, which recursion prevents
+@noinline reloc_recurse(n::Int32, cond::Bool, value::Int32) =
+    n <= 0 ? (cond ? value : 1.5f0) : reloc_recurse(n - Int32(1), cond, value)
+function reloc_consume_recursive(out, n::Int32, cond::Bool, value::Int32)
+    x = reloc_recurse(n, cond, value)
     @inbounds out[1] = x isa Float32 ? x : 0f0
     return
 end
@@ -26,4 +34,9 @@ end
     @test Array(out) == [1.5f0]
     @oneapi reloc_consume(out, true, Int32(7))
     @test Array(out) == [0f0]
+
+    @test_broken begin
+        @oneapi reloc_consume_recursive(out, Int32(3), false, Int32(0))
+        Array(out) == [1.5f0]
+    end
 end

@@ -1,17 +1,14 @@
 using oneAPI: GPUCompiler, LLVM
 
-# Kernels compiled by a package's precompile workload are stored in its image, so a fresh
-# session launches them without invoking the compiler. A user package precompiles a plain
-# kernel and a relocation-carrying one (see relocations.jl); a separate process then launches
-# both and counts compilations.
+# kernels a package's workload compiled must launch in a fresh session without compiling
 if GPUCompiler.supports_relocatable_ir() && LLVM.version() >= v"17"
     job = GPUCompiler.CompilerJob(
         GPUCompiler.methodinstance(typeof(identity), Tuple{Nothing}),
         oneAPI.compiler_config(oneAPI.device()))
     @test GPUCompiler.can_persist_results(job)
 
-    mktempdir() do load_path
-        # a precompiling process only initializes the driver when asked (`can_precompile`)
+    mktempdir() do load_path; mktempdir() do depot
+        # the marker records whether the precompiling process could use the GPU
         write(joinpath(load_path, "oneAPIPersistWorkload.jl"), """
         module oneAPIPersistWorkload
         using oneAPI, PrecompileTools
@@ -24,6 +21,7 @@ if GPUCompiler.supports_relocatable_ir() && LLVM.version() >= v"17"
         plain_kernel(a) = (@inbounds a[1] += 1f0; return)
         @compile_workload begin
             if oneAPI.can_precompile()
+                touch(joinpath(@__DIR__, "precompiled"))
                 out = oneArray([0f0])
                 @oneapi reloc_kernel(out, false, Int32(0))
                 @oneapi plain_kernel(out)
@@ -35,15 +33,20 @@ if GPUCompiler.supports_relocatable_ir() && LLVM.version() >= v"17"
 
         env = copy(ENV)
         env["JULIA_LOAD_PATH"] = join([Base.load_path()..., load_path], ':')
+        # keep the cache files out of the user's depot
+        env["JULIA_DEPOT_PATH"] = join([depot, DEPOT_PATH...], ':')
         jl = Base.julia_cmd()
-        # a coverage-enabled session refuses the precompiled code of the packages it tracks
+        # coverage-enabled sessions reject precompiled code for tracked packages
         filter!(arg -> !startswith(arg, "--code-coverage"), jl.exec)
 
-        # process A: precompile the workload package
+        # process A: precompile
         run(setenv(`$jl -e 'using oneAPIPersistWorkload'`, env))
+        if !isfile(joinpath(load_path, "precompiled"))
+            @test_skip "the precompiling process could not use the GPU"
+            return
+        end
 
-        # process B: a fresh session launches both kernels, which must also be correct, with
-        # the relocation table resolved in this session
+        # process B: launch both, resolving the relocation table in this session
         script = raw"""
         using oneAPIPersistWorkload, oneAPI
         using .oneAPIPersistWorkload: reloc_kernel, plain_kernel
@@ -58,5 +61,5 @@ if GPUCompiler.supports_relocatable_ir() && LLVM.version() >= v"17"
         m = match(r"COMPILATIONS=(\d+)", out)
         @test contains(out, "RESULT=true")
         @test m !== nothing && parse(Int, m.captures[1]) == 0
-    end
+    end end
 end

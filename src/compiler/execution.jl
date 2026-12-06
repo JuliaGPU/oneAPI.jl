@@ -423,8 +423,7 @@ function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
     end
 end
 
-# how many kernels this session compiled (as opposed to finding them cached, e.g. in a
-# package image)
+# kernels this session compiled, rather than found cached (e.g. in a package image)
 const compilations = Threads.Atomic{Int}(0)
 
 # Look up cached compile artifacts for `job`, compiling on miss. Storage is managed

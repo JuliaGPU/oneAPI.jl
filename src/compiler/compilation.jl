@@ -13,9 +13,9 @@ const oneAPICompilerJob = CompilerJob{SPIRVCompilerTarget,oneAPICompilerParams}
 Cached compilation results for a oneAPI kernel job, managed by
 `GPUCompiler.cached_results`. Fields are populated through the compile pipeline:
 `image` (SPIR-V bytes), `entry`, `relocations` and `exception_sites` after codegen, and
-`kernels` after the session-local link onto a Level Zero module. The first four are
-session-portable (cached through precompilation); `kernels` is session-local and never
-populated during precompilation.
+`kernels` after the session-local link onto a Level Zero module. All but `kernels` are
+session-portable (cached through precompilation); `kernels` is never populated during
+precompilation.
 `image === nothing` identifies a job that has not been compiled yet.
 
 `kernels` is a small linear cache of `(ZeContext, ZeDevice, ZeKernel)` tuples. The cache
@@ -40,27 +40,23 @@ GPUCompiler.uses_exception_sites(::oneAPICompilerJob) = true
 
 GPUCompiler.kernel_state_type(::oneAPICompilerJob) = KernelState
 
-# Kernels read the Julia values they reference (type tags, symbols, ...) from a table of
-# words that `link_kernel` materializes and launches pass in the `KernelState`, so the SPIR-V
-# holds nothing session-local and persists across sessions (through precompilation). Not
-# `:patch`: its slots are program-scope variables in the Function storage class, which
-# SPIR-V doesn't allow (IGC crashes on them). The lowering needs LLVM 17+ (Julia 1.12+); older
-# versions, and non-kernel jobs (only ever reflected on), resolve them in the code instead.
+# Kernels load Julia object pointers from a per-session
+# table passed in `KernelState`, so their SPIR-V is relocatable.
+# SPIR-V forbids `:patch` because its slots are Function-storage globals.
 GPUCompiler.relocation_lowering(@nospecialize(job::oneAPICompilerJob)) =
-    (job.config.kernel && LLVM.version() >= v"17") ? (:table) : (:bake)
+    (job.config.kernel && job.config.optimize && LLVM.version() >= v"17") ?
+        (:table) : (:bake)
 
 function GPUCompiler.relocation_table_pointer(@nospecialize(job::oneAPICompilerJob),
                                               builder::LLVM.IRBuilder, fun::LLVM.Function)
-    # the lowering inlines every function holding a relocation into the kernel, whose state
-    # is its first parameter: by now (after `finish_ir!`) a pointer to the state wrapped in a
-    # single-field struct, which leaves the field offsets unchanged
+    # parameter 1 points to the kernel state wrapped in a single-field struct (same offsets)
     fun in GPUCompiler.kernels(LLVM.parent(fun)) ||
         error("Function `$(LLVM.name(fun))` is not a kernel, so it cannot carry relocations")
     state_ptr = LLVM.parameters(fun)[1]
     state_ptr.value_type isa LLVM.PointerType ||
         error("Expected a kernel-state pointer argument, got $(state_ptr.value_type)")
 
-    # by byte offset: Julia's LLVM rendering of the struct doesn't number fields like Julia
+    # by byte offset, as LLVM numbers the struct's fields differently than Julia
     T_word = LLVM.Int64Type()
     offset = fieldoffset(KernelState, findfirst(==(:reloc_table), fieldnames(KernelState)))
     field_ptr = LLVM.inbounds_gep!(builder, LLVM.Int8Type(), state_ptr,
@@ -293,29 +289,20 @@ end
     CompilerConfig(target, params; kernel, name, always_inline, debug_level)
 end
 
-# run inference + LLVM codegen + SPIR-V emission. returns `(image, entry, relocations,
-# exception_sites)`, all session-portable so they survive precompilation when stored on a
-# cached `CodeInstance`.
+# compile to SPIR-V; the session-portable results are cached through precompilation
 function compile_to_obj(@nospecialize(job::CompilerJob))
     return GPUCompiler.compile(:obj, job) do asm, meta
         (image = asm, entry = meta.entry.name, meta.relocations, meta.exception_sites)
     end
 end
 
-# Materialize this session's relocation words for a kernel in device memory, returning its
-# address. `resolved_relocation_table` gives them in the order the `:table` lowering indexed
-# them by, and permanently roots the referenced Julia values; the buffer is never freed.
+# host USM, so no device copy has to wait on a stream. never freed.
 function reloc_table(ctx::ZeContext, dev::ZeDevice, relocs::GPUCompiler.Relocations)
     words = GPUCompiler.resolved_relocation_table(relocs)
-    buf = oneL0.device_alloc(ctx, dev, sizeof(words), sizeof(UInt))
-    oneL0.make_resident(ctx, dev, buf)
-    GC.@preserve words begin
-        unsafe_copyto!(ctx, dev, convert(ZePtr{UInt}, pointer(buf)), pointer(words),
-                       length(words))
-        # the copy reads `words` when it executes
-        synchronize(global_stream(ctx, dev))
-    end
-    return UInt(pointer(buf)) % UInt64
+    buf = allocate(oneL0.HostBuffer, ctx, dev, sizeof(words), sizeof(UInt64))
+    ptr = convert(Ptr{eltype(words)}, buf)
+    GC.@preserve words unsafe_copyto!(ptr, pointer(words), length(words))
+    return UInt(ptr) % UInt64
 end
 
 # link the SPIR-V bytes into a session-local `ZeKernel` on the given context and device.
