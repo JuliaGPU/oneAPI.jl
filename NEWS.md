@@ -21,7 +21,9 @@ belong to.
   B390, the first broadcast of a session takes 9 instead of 67 ms) and of any package
   whose precompilation workload runs its kernels (one with 29 KernelAbstractions kernels
   warmed up in 0.03 s instead of 15 s). `oneAPI.compilations` counts the kernels a
-  session compiled.
+  session compiled. Precompiling without a GPU (or with the `precompile` preference
+  disabled) no longer precompiles the compiler, so the first kernel of such a session
+  takes a few seconds longer (5.7 instead of 2.4 s for the first broadcast on an Arc B390).
 
 ## v2.11 (December 2026)
 
