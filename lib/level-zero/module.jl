@@ -95,9 +95,7 @@ mutable struct ZeKernel
     # the throw sites of the kernel's code, which the exceptions it reports refer to
     exception_sites::Vector{ExceptionSite}
 
-    # device address of the relocation words of the kernel's code, which launches pass in the
-    # kernel state; zero when it has none. never freed: linked kernels are cached for the
-    # session.
+    # address of the kernel's relocation table, passed in its state; zero when it has none
     reloc_table::UInt64
 
     function ZeKernel(mod, name)

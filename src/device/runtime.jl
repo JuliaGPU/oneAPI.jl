@@ -16,9 +16,7 @@ struct KernelState
     exception_claim::UInt64
     exception_kernel::UInt64
 
-    # Address of the launched kernel's relocation words, which the `:table` lowering reads
-    # (see `relocation_table_pointer`), or zero when it has none. An integer for the same
-    # reason as the exception fields.
+    # the kernel's relocation table address, or zero; an integer like the exception fields
     reloc_table::UInt64
 end
 
