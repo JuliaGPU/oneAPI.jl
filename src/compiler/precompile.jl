@@ -1,9 +1,8 @@
 using PrecompileTools: @setup_workload, @compile_workload
 
 # Exercise the runtime when a GPU can be used while precompiling: allocating, copying,
-# launching and displaying all take seconds to compile on first use otherwise. The kernels
-# it launches are stored in the package image (see `relocation_lowering`), and compiling
-# them also precompiles the compiler.
+# launching and displaying all take seconds to compile on first use otherwise. Its kernels
+# are stored in the package image, and compiling them precompiles the compiler.
 function precompile_runtime_kernel(a)
     @inbounds a[1] = 1
     return
@@ -13,8 +12,7 @@ function precompile_runtime()
     Array(a)
     show(IOContext(IOBuffer(), :limit => true), MIME"text/plain"(), a)
 
-    # these compile kernels. on Julia < 1.12, driving GPU compilation during precompilation
-    # can leak foreign MethodInstances into host native compilation
+    # before Julia 1.12, compiling kernels here leaks foreign MethodInstances into host code
     @static if VERSION >= v"1.12-"
         @oneapi precompile_runtime_kernel(a)
         Array(a .+ 1f0)
@@ -64,8 +62,7 @@ end
     end
 end
 
-# whatever the probe found, keep it and the driver state out of the package image, and
-# count only the compilations of the session that loads it
+# keep the probe and driver state out of the package image, and start `compilations` at 0
 precompile_probe[] = nothing
 oneL0.functional[] = false
 compilations[] = 0
