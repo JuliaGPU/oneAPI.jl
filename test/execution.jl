@@ -114,8 +114,8 @@ end
     # creating and launching a kernel mostly doesn't depend on its signature, so launching
     # kernels with new signatures shouldn't compile that again
     shared = (oneAPI.zefunction_link, oneAPI.launch_kernel, oneL0.set_argument_value!,
-              oneAPI.KernelLinker(Nothing, Tuple{}, (;)), oneAPI.with_managed_locks,
-              oneAPI.with_ownership)
+              oneAPI.KernelLinker(Nothing, Tuple{}, (;)), oneAPI.link_with_budget,
+              oneAPI.with_managed_locks, oneAPI.with_ownership)
     # only count compiled specializations: Julia 1.15 also creates method instances,
     # without code, for the argument types of calls to `@nospecialize` methods
     nspecializations() =
@@ -875,7 +875,16 @@ function large_arg_through_struct!(s)
     end
     return
 end
-large_arg_many(args...) = return
+struct LargeArgCallable end
+(::LargeArgCallable)(args...) = return
+@noinline large_arg_get(t, i) = @inbounds t[i]
+function large_arg_noinline!(out, t)
+    i = get_global_id()
+    if i <= length(t)
+        @inbounds out[i] = large_arg_get(t, i)
+    end
+    return
+end
 large_arg_first(t) = t[1]
 function large_arg_sum!(out, t)
     s = 0
@@ -903,7 +912,11 @@ end
         t = ntuple(i -> Float32(i) + 0.5f0, N)
         out = oneArray(zeros(Float32, N))
         k = @oneapi launch=false large_arg_copy!(out, t)
-        N > fitting && @test k.spill !== nothing
+        if N > fitting
+            @test k.spill isa oneAPI.GPUCompiler.ParamSpillPlan
+            # the kernel indexes the value in device memory, without a private copy
+            @test oneL0.properties(k.fun).privateMemSize == 0
+        end
         launch(large_arg_copy!, N, out, t)
         @test Array(out) == collect(t)
     end
@@ -913,15 +926,28 @@ end
     b = ntuple(i -> Float32(-2i), 1024)
     out = oneArray(zeros(Float32, 1024))
     k = @oneapi launch=false large_arg_add!(out, a, b)
-    @test k.spill.mask == [false, false, true, true]
+    spilled(k) = [p.position for p in k.spill.spilled]
+    @test spilled(k) == [3, 4]
     launch(large_arg_add!, 1024, out, a, b)
     @test Array(out) == collect(a) .+ collect(b)
     c = ntuple(i -> Float32(3i), 360)
     out = oneArray(zeros(Float32, 360))
     k = @oneapi launch=false large_arg_add!(out, a, c)
-    @test k.spill.mask == [false, false, true, false]
+    @test spilled(k) == [3]
     launch(large_arg_add!, 360, out, a, c)
     @test Array(out) == collect(a)[1:360] .+ collect(c)
+
+    # a value passed to a function that isn't inlined, which takes it as a generic pointer
+    # (with opaque pointers), or else as a private copy
+    t = ntuple(i -> Float32(i) / 8, 1024)
+    out = oneArray(zeros(Float32, 1024))
+    k = @oneapi launch=false large_arg_noinline!(out, t)
+    @test spilled(k) == [3]
+    generic = VERSION >= v"1.12"
+    @test only(k.spill.spilled).copied == !generic
+    generic && @test oneL0.properties(k.fun).privateMemSize == 0
+    launch(large_arg_noinline!, 1024, out, t)
+    @test Array(out) == collect(t)
 
     # a large struct holding an array that the kernel writes to
     t = ntuple(i -> Float32(i) / 4, 1024)
@@ -937,7 +963,9 @@ end
             @inbounds o[i] = captured[i]
             return
         end
-        @oneapi items=256 groups=8 f(out)
+        k = @oneapi launch=false f(out)
+        @test spilled(k) == [1]
+        k(out; items=256, groups=8)
         @test Array(out) == collect(captured)
     end
 
@@ -957,6 +985,7 @@ end
     # that are cached, so that copies are evicted while launches may still use them.
     n, m = 1024, oneAPI.MAX_ARGUMENT_BUFFERS + 8
     out = oneArray(zeros(Float32, n, 2m))
+    out2 = oneArray{Float32}(undef, n, 8)
     vals = [ntuple(i -> Float32(i + 2048 * j), n) for j in 1:m]
     for j in 1:m
         launch(large_arg_column!, n, out, vals[j], j)
@@ -964,12 +993,29 @@ end
     for j in m:-1:1     # the most recent first, so that these hit the cache
         launch(large_arg_column!, n, out, vals[j], m + j)
     end
+
+    # the same values from another task, on its own stream, while the launches above may
+    # still use the copies
+    fetch(Threads.@spawn begin
+        for j in 1:8
+            launch(large_arg_column!, n, out2, vals[j], j)
+        end
+        synchronize()
+    end)
     expected = reduce(hcat, collect.(vals))
     @test Array(out) == hcat(expected, expected)
+    @test Array(out2) == expected[:, 1:8]
 
     # arguments that don't fit, also when passing the large ones through memory
     nargs = cld(limit, sizeof(Int))
-    @test_throws "exceeds the device's limit" @oneapi launch=false large_arg_many(ntuple(identity, nargs)...)
+    err = try
+        @oneapi launch=false LargeArgCallable()(ntuple(identity, nargs)...)
+    catch err
+        err
+    end
+    @test err isa ArgumentError
+    @test contains(err.msg, "kernel `LargeArgCallable`")
+    @test contains(err.msg, "exceeds the device's limit of $limit bytes")
 
     # kernels passing arguments through memory are validated like any other
     @test_throws oneAPI.GPUCompiler.KernelError @oneapi launch=false large_arg_first(ntuple(Float32, 1024))

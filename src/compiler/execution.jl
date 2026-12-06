@@ -278,8 +278,7 @@ struct HostKernel{F,TT} <: AbstractKernel{F,TT}
     source::Any
 
     # which arguments `fun` takes through memory, as they are too large to pass by value
-    # (see `ArgumentSpill`)
-    spill::Union{Nothing, ArgumentSpill}
+    spill::Union{Nothing, GPUCompiler.ParamSpillPlan}
 end
 HostKernel{F,TT}(f, fun::ZeKernel) where {F,TT} = HostKernel{F,TT}(f, fun, nothing, nothing)
 
@@ -343,7 +342,7 @@ function zefunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     # the kernel also depends on the task's context and device, see `zefunction_link`
     kw = values(kwargs)
     fun, spill = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw),
-                                           Tuple{ZeKernel, Union{Nothing, ArgumentSpill}},
+                                           Tuple{ZeKernel, Union{Nothing, GPUCompiler.ParamSpillPlan}},
                                            F, tt, (context(), device(), kw))
     return HostKernel{F,tt}(f, fun, nothing, spill)
 end
@@ -358,38 +357,53 @@ struct KernelLinker{K}
 end
 function (l::KernelLinker)()
     limit = oneL0.module_properties(device()).maxArgumentsSize
-    spill = argument_spill(l.ft, l.tt, limit)
-    if spill === nothing
-        source = methodinstance(l.ft, l.tt)
-        # XXX: IGC can also fail to fit arguments below the limit into registers ("Kernel
-        # inputs exceed total register size"), e.g. a 1 KB tuple that is indexed
-        # dynamically, on DG2 and PVC alike. if the arguments are large, retry building
-        # with the larger ones through memory.
-        fallback = argument_spill(l.ft, l.tt, limit ÷ 2; strict=false)
-        fallback === nothing && return (zefunction_link(source; l.kw...), nothing)
-        try
-            return (zefunction_link(source, false; l.kw...), nothing)
-        catch err
-            err isa oneL0.ZeError &&
-                err.code == oneL0.ZE_RESULT_ERROR_MODULE_BUILD_FAILURE || rethrow()
-            spill = fallback
-        end
-    end
+    # (a driver that doesn't report a limit leaves it to the compiler)
+    limit > 0 || return link_with_budget(l, nothing)
 
-    # compile the wrapper that loads the spilled arguments, under the name the kernel
-    # would have had
-    ft, tt = spilled_signature(l.ft, l.tt, spill)
-    kw = l.kw
-    if get(kw, :name, nothing) === nothing
-        kw = merge(kw, (; name = GPUCompiler.mangle_sig(Tuple{l.ft, l.tt.parameters...})))
+    # XXX: IGC can also fail to build kernels whose arguments are within the limit ("Kernel
+    # inputs exceed total register size"), e.g. one looping over a 1 KB tuple, on DG2 and
+    # PVC alike. so if they take more than half the limit by value, retry with half the
+    # limit when that happens. if they don't fit in that, build the first kernel again to
+    # report its build log.
+    types = Any[kernel_argument_type(T) for T in (l.ft, l.tt.parameters...)]
+    retry = kernel_arguments_size(types) > limit ÷ 2
+    try
+        try
+            return link_with_budget(l, limit; log=!retry)
+        catch err
+            retry && err isa oneL0.ZeError &&
+                err.code == oneL0.ZE_RESULT_ERROR_MODULE_BUILD_FAILURE || rethrow()
+        end
+        try
+            return link_with_budget(l, limit ÷ 2)
+        catch err
+            err isa GPUCompiler.ParamBudgetError || rethrow()
+        end
+        return link_with_budget(l, limit)
+    catch err
+        err isa GPUCompiler.ParamBudgetError || rethrow()
+        name = get(l.kw, :name, nothing)
+        name === nothing && (name = kernel_name(l.ft))
+        msg = """The arguments of kernel `$name` take $(err.plan.param_size) bytes, which \
+                 exceeds the device's limit of $limit bytes"""
+        isempty(err.plan.spilled) || (msg *= ", also when passing some of them through memory")
+        throw(ArgumentError("$msg.\n$(err.details)"))
     end
-    @debug "Passing $(count(spill.mask)) arguments of kernel $(kw.name) through memory, as they don't fit by value (the device's limit is $limit bytes)"
-    return (zefunction_link(methodinstance(ft, tt); kw...), spill)
+end
+
+# Compile and link a kernel whose arguments GPUCompiler makes fit in `budget` bytes, by
+# passing the largest ones through memory. Returns the kernel and the `ParamSpillPlan`, if
+# it passes any, or throws a `GPUCompiler.ParamBudgetError` if they can't be made to fit.
+function link_with_budget(l::KernelLinker, budget::Union{Nothing,Int}; log::Bool=true)
+    fun, plan = zefunction_link(methodinstance(l.ft, l.tt), log; l.kw...,
+                                kernel_param_budget=budget)
+    return (fun, plan === nothing || isempty(plan.spilled) ? nothing : plan)
 end
 
 # the parts of `zefunction` that don't depend on the type of the function, kept separate so
 # that they are compiled once rather than for every kernel. `log` is whether to report the
-# build log of a module that fails to build.
+# build log of a module that fails to build. Returns the kernel and the arguments the
+# compiler passes through memory (a `GPUCompiler.ParamSpillPlan`), if any.
 function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
     Base.@lock zefunction_lock begin
         ctx = context()
@@ -419,7 +433,7 @@ function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
             end
         end
 
-        return fun::ZeKernel
+        return fun::ZeKernel, res.param_spill
     end
 end
 
@@ -438,6 +452,7 @@ end
     if res === nothing || res.image === nothing
         compiled = compile_to_obj(job)
         res = @something res GPUCompiler.cached_results(oneAPIResults, job)
+        res.param_spill = compiled.param_spill
         res.image = compiled.image
         res.entry = compiled.entry
         res.exception_sites = compiled.exception_sites

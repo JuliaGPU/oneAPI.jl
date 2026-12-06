@@ -41,7 +41,7 @@ Adapt = "4"
 CEnum = "0.5, 1"
 Crayons = "4"
 GPUArrays = "12.4"
-GPUCompiler = "2.26"
+GPUCompiler = "2.27"
 GPUToolbox = "3.7"
 IntelITT = "0.2"
 KernelAbstractions = "0.10"
@@ -64,3 +64,6 @@ oneAPI_Support_jll = "0.11.0, 0.12"
 
 [extras]
 libigc_jll = "94295238-5935-5bd7-bb0f-b00942e9bdd5"
+
+[sources]
+GPUCompiler = {url = "https://github.com/JuliaGPU/GPUCompiler.jl", rev = "tb/large-kernel-args"}

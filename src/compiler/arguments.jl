@@ -6,26 +6,21 @@
 # to build a module with a kernel that exceeds it. Julia kernels pass their arguments by
 # value, though, including large isbits structs like the expression trees of ExaModels.
 #
-# A kernel whose arguments don't fit is therefore compiled as a wrapper, `SpilledKernel`,
-# that takes the largest of them by reference instead: through a device pointer to a copy
-# of the value in device memory, which the wrapper loads before calling the kernel with
-# the value. The kernel's code is the same either way; kernels whose arguments fit are
-# compiled and launched as before. Fields the kernel accesses statically are loaded from
-# the copy directly; where it indexes the value dynamically, or passes it to a function
-# that isn't inlined, the loaded value is kept in private memory, which counts against
-# the scratch space a kernel can use.
+# Kernels are therefore compiled with a `kernel_param_budget`, with which GPUCompiler passes
+# the largest arguments that don't fit by reference instead: as a global pointer to a copy
+# of the value in device memory (see `GPUCompiler.ParamSpillPlan`). The kernel reads most
+# such arguments from that copy directly, passing them as generic pointers to functions
+# that aren't inlined (on Julia 1.12 and later). Others, e.g. ones whose address the kernel
+# uses as a `Ptr`, it copies to private memory when it starts, which counts against the
+# kernel's scratch space.
 #
 # IGC can also fail to fit arguments that are within the limit into registers, so kernels
-# with large arguments whose build fails are built again with them passed through memory.
+# with large arguments whose build fails are built again with half the limit (see
+# `KernelLinker`).
 #
 # The copies are cached by content (see `argument_buffer`), as kernels are typically
 # launched over and over with the same large argument, and a copy to device memory waits
 # for the stream on discrete GPUs.
-
-# The arguments `zefunction` passes through memory, by position in (f, args...).
-struct ArgumentSpill
-    mask::Vector{Bool}
-end
 
 # The type of the kernel argument that Level Zero receives for a Julia argument of type
 # `T`, or `nothing` if it isn't passed (see `call_arguments`).
@@ -48,76 +43,9 @@ end
 
 # A short name for error messages, the full type of a kernel can be huge
 function kernel_name(@nospecialize(F))
-    name = isdefined(F, :instance) ? nameof(F.instance) : nameof(F)
+    name = F <: Function && isdefined(F, :instance) ? nameof(F.instance) : nameof(F)
     return string(name)
 end
-
-# Determine which arguments of a kernel with function type `F` and argument types `TT` to
-# pass through memory, if their total size exceeds `limit`: as few as possible, the largest
-# first. Returns `nothing` if all arguments can be passed by value. Throws if they don't fit
-# even then, or with `strict=false` returns `nothing`.
-function argument_spill(@nospecialize(F), @nospecialize(TT), limit::Int; strict::Bool=true)
-    types = Any[F, TT.parameters...]
-    args = Any[kernel_argument_type(T) for T in types]
-    size = kernel_arguments_size(args)
-    # (a driver that doesn't report a limit leaves it to the compiler)
-    (limit <= 0 || size <= limit) && return nothing
-
-    mask = Bool[false for _ in types]
-    candidates = filter(i -> args[i] !== nothing && isbitstype(args[i]) &&
-                             sizeof(args[i]) > sizeof(Ptr{Cvoid}), eachindex(types))
-    sort!(candidates; by = i -> sizeof(args[i]), rev = true)
-    for i in candidates
-        mask[i] = true
-        args[i] = LLVMPtr{types[i], AS.CrossWorkgroup}
-        kernel_arguments_size(args) <= limit && return ArgumentSpill(mask)
-    end
-    strict || return nothing
-
-    sizes = join(("$(i == 1 ? "function" : "argument $(i-1)") ($(types[i])): $(sizeof(args[i])) bytes"
-                  for i in eachindex(types) if args[i] !== nothing && sizeof(args[i]) > 0),
-                 "\n  ")
-    throw(ArgumentError("""The arguments of kernel `$(kernel_name(F))` take $size bytes, which \
-                           exceeds the device's limit of $limit bytes, also when passing the \
-                           ones larger than a pointer through memory. Sizes after doing so \
-                           (not counting the $(sizeof(KernelState))-byte kernel state):
-                             $sizes"""))
-end
-
-# The function and argument types that a kernel is compiled for when passing arguments
-# through memory as `spill` determines.
-function spilled_signature(@nospecialize(F), @nospecialize(TT), spill::ArgumentSpill)
-    types = Any[F, TT.parameters...]
-    for i in eachindex(types)
-        spill.mask[i] && (types[i] = LLVMPtr{types[i], AS.CrossWorkgroup})
-    end
-    return SpilledKernel{types[1], Tuple(spill.mask)}, Tuple{types[2:end]...}
-end
-
-
-## device side
-
-# A kernel `f` with the arguments for which `Mask` is true (the first entry being for `f`
-# itself) passed as pointers to their value.
-struct SpilledKernel{F, Mask}
-    f::F
-end
-
-# the alignment of the copies of spilled arguments (see `argument_buffer`)
-const SPILL_ALIGNMENT = 64
-
-@generated function (kernel::SpilledKernel{F, Mask})(args::Vararg{Any, N}) where {F, Mask, N}
-    load(ex) = :(unsafe_load($ex, 1, Val($SPILL_ALIGNMENT)))
-    f = Mask[1] ? load(:(kernel.f)) : :(kernel.f)
-    call_args = Any[Mask[i+1] ? load(:(args[$i])) : :(args[$i]) for i in 1:N]
-    quote
-        Base.@_inline_meta
-        f = $f
-        # (returned, so that GPUCompiler rejects kernels that return a value as usual)
-        return @inline f($(call_args...))
-    end
-end
-
 
 ## host side
 
@@ -137,11 +65,17 @@ const argument_buffers_lock = ReentrantLock()
 const MAX_ARGUMENT_BUFFERS = 256
 const MAX_ARGUMENT_BUFFER_BYTES = 64 * 2^20
 
-# A device copy of the value `x`, from the cache or uploaded. Returns an array of its own,
-# taken while holding the lock, so that another task evicting the copy from the cache
-# doesn't free it before the launch has taken ownership.
-function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
-    bytes = Base.zeros(UInt8, sizeof(T))
+# A device copy of the value `x`, padded with zeros to `nbytes` bytes and aligned to `align`
+# bytes, from the cache or uploaded. Returns an array of its own, taken while holding the
+# lock, so that another task evicting the copy from the cache doesn't free it before the
+# launch has taken ownership.
+#
+# A launch on another stream or queue than the one that uploaded the copy takes ownership
+# of it, which waits for the upload, so kernels never read a partially written copy.
+function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T, nbytes::Int,
+                         align::Int) where {T}
+    nbytes >= sizeof(T) || error("Cannot pass a $T through memory as $nbytes bytes")
+    bytes = Base.zeros(UInt8, nbytes)
     GC.@preserve bytes unsafe_store!(convert(Ptr{T}, pointer(bytes)), x)
     h = hash(bytes)
 
@@ -149,7 +83,8 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
         cache = get!(Vector{ArgumentBuffer}, argument_buffers, (ctx, dev))
         for i in length(cache):-1:1
             entry = cache[i]
-            if entry.hash == h && entry.bytes == bytes
+            if entry.hash == h && entry.bytes == bytes &&
+               UInt(device_pointer(entry.buf)) % align == 0
                 deleteat!(cache, i)
                 push!(cache, entry)
                 return oneArray{UInt8, 1}(entry.buf.data, size(entry.buf))
@@ -159,7 +94,7 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
 
     # upload outside of the lock, as this waits for the stream on discrete GPUs
     data = DataRef(release, alloc_managed(oneL0.DeviceBuffer, ctx, dev, length(bytes),
-                                          SPILL_ALIGNMENT))
+                                          align))
     buf = oneArray{UInt8, 1}(data, (length(bytes),))
     unsafe_free!(data)
     unsafe_copyto!(ctx, dev, buf, 1, bytes, 1, length(bytes))
@@ -186,30 +121,30 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
 end
 
 # `launch_managed` for a kernel that passes arguments through memory: replace those by
-# pointers to their device copy, and launch the wrapper the kernel was compiled as.
-# Not specialized, as the argument types depend on which arguments are spilled.
+# pointers to their device copy, and launch the kernel with them. Not specialized, as the
+# argument types depend on which arguments are passed through memory.
 @noinline function launch_spilled(kernel, source, args::Tuple, converted::Tuple,
                                   refs::Vector{DataRef}, queue, kwargs::NamedTuple)
-    mask = kernel.spill.mask
     ctx = kernel.fun.mod.context
     dev = kernel.fun.mod.device
     vals = Any[kernel.f, converted...]
     buffers = oneArray{UInt8, 1, oneL0.DeviceBuffer}[]
-    for i in eachindex(vals)
-        mask[i] || continue
-        buf = argument_buffer(ctx, dev, vals[i])
+    for param in kernel.spill.spilled
+        i = param.position
+        buf = argument_buffer(ctx, dev, vals[i], param.size, param.align)
         push!(buffers, buf)
         # the launch takes ownership of the copy as it does of the arrays it uses
         push!(refs, buf.data)
         vals[i] = reinterpret(LLVMPtr{typeof(vals[i]), AS.CrossWorkgroup}, device_pointer(buf))
     end
-    f = SpilledKernel{Core.Typeof(vals[1]), Tuple(mask)}(vals[1])
-    wrapper_args = Tuple(vals[2:end])
-    wrapper = HostKernel{typeof(f), Tuple{map(Core.Typeof, wrapper_args)...}}(f, kernel.fun)
+    f = vals[1]
+    call_args = Tuple(vals[2:end])
+    call_tt = Tuple{map(Core.Typeof, call_args)...}
+    call_kernel = HostKernel{Core.Typeof(f), call_tt}(f, kernel.fun)
 
     managed = Managed[ref[] for ref in refs]
     ret = GC.@preserve source args with_ownership(queue, managed) do
-        call(wrapper, wrapper_args; queue, roots=refs, kwargs...)
+        call(call_kernel, call_args; queue, roots=refs, kwargs...)
     end
     # the submitted work owns the copies now, as it would after freeing any array
     foreach(unsafe_free!, buffers)
