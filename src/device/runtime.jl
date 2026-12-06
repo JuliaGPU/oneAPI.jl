@@ -15,12 +15,15 @@ struct KernelState
     exception_report::UInt64
     exception_claim::UInt64
     exception_kernel::UInt64
+
+    # the kernel's relocation table address, or zero; an integer like the exception fields
+    reloc_table::UInt64
 end
 
 KernelState(exception_report::UInt64=UInt64(0), exception_claim::UInt64=UInt64(0),
-            exception_kernel::UInt64=UInt64(0)) =
+            exception_kernel::UInt64=UInt64(0), reloc_table::UInt64=UInt64(0)) =
     KernelState(reinterpret(LLVMPtr{UInt8, AS.Function}, C_NULL),
-                exception_report, exception_claim, exception_kernel)
+                exception_report, exception_claim, exception_kernel, reloc_table)
 
 @device_function @inline @generated kernel_state() = GPUCompiler.kernel_state_value(KernelState)
 
