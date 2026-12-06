@@ -11,6 +11,18 @@ corrections to unsupported behavior, or changes to support floors; those are lab
 separately below. Patch releases are listed as subsections of the minor release they
 belong to.
 
+## Unreleased
+
+*New features*:
+
+- On Julia 1.12 and later, kernels compiled while precompiling a package are stored in
+  its package image, so later sessions launch them without compiling them again. This
+  covers the kernels of oneAPI.jl's own precompilation workload (with Julia 1.13 on an Arc
+  B390, the first broadcast of a session takes 9 instead of 67 ms) and of any package
+  whose precompilation workload runs its kernels (one with 29 KernelAbstractions kernels
+  warmed up in 0.03 s instead of 15 s). `oneAPI.compilations` counts the kernels a
+  session compiled.
+
 ## v2.11 (December 2026)
 
 The first operations of a session are much faster, because the precompilation workload

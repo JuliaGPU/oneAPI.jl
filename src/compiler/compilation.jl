@@ -12,10 +12,10 @@ const oneAPICompilerJob = CompilerJob{SPIRVCompilerTarget,oneAPICompilerParams}
 
 Cached compilation results for a oneAPI kernel job, managed by
 `GPUCompiler.cached_results`. Fields are populated through the compile pipeline:
-`image` (SPIR-V bytes), `entry` and `exception_sites` after codegen, and `kernels` after the
-session-local link onto a Level Zero module. The first three are session-portable (cached
-through precompilation); `kernels` is session-local and never populated during
-precompilation.
+`image` (SPIR-V bytes), `entry`, `relocations` and `exception_sites` after codegen, and
+`kernels` after the session-local link onto a Level Zero module. The first four are
+session-portable (cached through precompilation); `kernels` is session-local and never
+populated during precompilation.
 `image === nothing` identifies a job that has not been compiled yet.
 
 `kernels` is a small linear cache of `(ZeContext, ZeDevice, ZeKernel)` tuples. The cache
@@ -28,16 +28,47 @@ workload that bounces between a handful of contexts or devices.
 mutable struct oneAPIResults
     image::Union{Nothing, Vector{UInt8}}                    # SPIR-V binary
     entry::Union{Nothing, String}
+    relocations::GPUCompiler.Relocations
     exception_sites::Vector{GPUCompiler.ExceptionSite}
     kernels::Vector{Tuple{ZeContext, ZeDevice, ZeKernel}}   # session-local; linear-scanned
-    oneAPIResults() = new(nothing, nothing, GPUCompiler.ExceptionSite[],
-                          Tuple{ZeContext, ZeDevice, ZeKernel}[])
+    oneAPIResults() = new(nothing, nothing, GPUCompiler.Relocations(),
+                          GPUCompiler.ExceptionSite[], Tuple{ZeContext, ZeDevice, ZeKernel}[])
 end
 
 GPUCompiler.runtime_module(::oneAPICompilerJob) = oneAPI
 GPUCompiler.uses_exception_sites(::oneAPICompilerJob) = true
 
 GPUCompiler.kernel_state_type(::oneAPICompilerJob) = KernelState
+
+# Kernels read the Julia values they reference (type tags, symbols, ...) from a table of
+# words that `link_kernel` materializes and launches pass in the `KernelState`, so the SPIR-V
+# holds nothing session-local and persists across sessions (through precompilation). Not
+# `:patch`: its slots are program-scope variables in the Function storage class, which
+# SPIR-V doesn't allow (IGC crashes on them). The lowering needs LLVM 17+ (Julia 1.12+); older
+# versions, and non-kernel jobs (only ever reflected on), resolve them in the code instead.
+GPUCompiler.relocation_lowering(@nospecialize(job::oneAPICompilerJob)) =
+    (job.config.kernel && LLVM.version() >= v"17") ? (:table) : (:bake)
+
+function GPUCompiler.relocation_table_pointer(@nospecialize(job::oneAPICompilerJob),
+                                              builder::LLVM.IRBuilder, fun::LLVM.Function)
+    # the lowering inlines every function holding a relocation into the kernel, whose state
+    # is its first parameter: by now (after `finish_ir!`) a pointer to the state wrapped in a
+    # single-field struct, which leaves the field offsets unchanged
+    fun in GPUCompiler.kernels(LLVM.parent(fun)) ||
+        error("Function `$(LLVM.name(fun))` is not a kernel, so it cannot carry relocations")
+    state_ptr = LLVM.parameters(fun)[1]
+    state_ptr.value_type isa LLVM.PointerType ||
+        error("Expected a kernel-state pointer argument, got $(state_ptr.value_type)")
+
+    # by byte offset: Julia's LLVM rendering of the struct doesn't number fields like Julia
+    T_word = LLVM.Int64Type()
+    offset = fieldoffset(KernelState, findfirst(==(:reloc_table), fieldnames(KernelState)))
+    field_ptr = LLVM.inbounds_gep!(builder, LLVM.Int8Type(), state_ptr,
+                                   [LLVM.ConstantInt(LLVM.Int32Type(), offset)])
+    word = LLVM.load!(builder, T_word, field_ptr, "reloc_table")
+    word.alignment = sizeof(UInt64)
+    return LLVM.inttoptr!(builder, word, LLVM.PointerType(AS.CrossWorkgroup))
+end
 
 # SPIR-V doesn't support 128-bit integers, so keep 64-bit integer math (e.g. `Rational`
 # comparisons) that Base computes with them out of Int128. Some of Base's exceptions format
@@ -262,21 +293,39 @@ end
     CompilerConfig(target, params; kernel, name, always_inline, debug_level)
 end
 
-# run inference + LLVM codegen + SPIR-V emission. returns `(image, entry, exception_sites)`,
-# all session-portable so they survive precompilation when stored on a cached `CodeInstance`.
+# run inference + LLVM codegen + SPIR-V emission. returns `(image, entry, relocations,
+# exception_sites)`, all session-portable so they survive precompilation when stored on a
+# cached `CodeInstance`.
 function compile_to_obj(@nospecialize(job::CompilerJob))
     return GPUCompiler.compile(:obj, job) do asm, meta
-        (image = asm, entry = meta.entry.name, meta.exception_sites)
+        (image = asm, entry = meta.entry.name, meta.relocations, meta.exception_sites)
     end
 end
 
+# Materialize this session's relocation words for a kernel in device memory, returning its
+# address. `resolved_relocation_table` gives them in the order the `:table` lowering indexed
+# them by, and permanently roots the referenced Julia values; the buffer is never freed.
+function reloc_table(ctx::ZeContext, dev::ZeDevice, relocs::GPUCompiler.Relocations)
+    words = GPUCompiler.resolved_relocation_table(relocs)
+    buf = oneL0.device_alloc(ctx, dev, sizeof(words), sizeof(UInt))
+    oneL0.make_resident(ctx, dev, buf)
+    GC.@preserve words begin
+        unsafe_copyto!(ctx, dev, convert(ZePtr{UInt}, pointer(buf)), pointer(words),
+                       length(words))
+        # the copy reads `words` when it executes
+        synchronize(global_stream(ctx, dev))
+    end
+    return UInt(pointer(buf)) % UInt64
+end
+
 # link the SPIR-V bytes into a session-local `ZeKernel` on the given context and device.
-function link_kernel(image::Vector{UInt8}, entry::String,
+function link_kernel(image::Vector{UInt8}, entry::String, relocs::GPUCompiler.Relocations,
                      exception_sites::Vector{GPUCompiler.ExceptionSite},
                      ctx::ZeContext, dev::ZeDevice; log::Bool=true)
     mod = ZeModule(ctx, dev, image; log)
     kernel = kernels(mod)[entry]
     kernel.exception_sites = exception_sites
+    isempty(relocs) || (kernel.reloc_table = reloc_table(ctx, dev, relocs))
 
     # Kernels receive their arrays as `oneDeviceArray` structs, so to Level Zero every USM
     # pointer they dereference is an indirect access. Without declaring that, the driver
