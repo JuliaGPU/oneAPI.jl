@@ -114,6 +114,8 @@ end
     end
 end
 
-# whatever the probe found, keep it and the driver state out of the package image
+# whatever the probe found, keep it and the driver state out of the package image, and
+# count only the compilations of the session that loads it
 precompile_probe[] = nothing
 oneL0.functional[] = false
+compilations[] = 0

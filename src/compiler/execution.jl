@@ -424,7 +424,7 @@ function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
         end
         if fun === nothing
             fun = link_kernel(res.image::Vector{UInt8}, res.entry::String,
-                              res.exception_sites, ctx, dev; log)
+                              res.relocations, res.exception_sites, ctx, dev; log)
             # Don't cache session-local kernel handles while precompiling: the results
             # struct is serialized into the package image along with its CodeInstance,
             # and the handles would come back dangling.
@@ -436,6 +436,10 @@ function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
         return fun::ZeKernel, res.param_spill
     end
 end
+
+# how many kernels this session compiled (as opposed to finding them cached, e.g. in a
+# package image)
+const compilations = Threads.Atomic{Int}(0)
 
 # Look up cached compile artifacts for `job`, compiling on miss. Storage is managed
 # by `GPUCompiler.cached_results` (Julia's integrated code cache on 1.11+, which also
@@ -450,11 +454,13 @@ end
     GPUCompiler.run_compile_hook(job)
     res = GPUCompiler.cached_results(oneAPIResults, job)
     if res === nothing || res.image === nothing
+        Threads.atomic_add!(compilations, 1)
         compiled = compile_to_obj(job)
         res = @something res GPUCompiler.cached_results(oneAPIResults, job)
         res.param_spill = compiled.param_spill
         res.image = compiled.image
         res.entry = compiled.entry
+        res.relocations = compiled.relocations
         res.exception_sites = compiled.exception_sites
     end
     return res
