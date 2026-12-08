@@ -10,6 +10,12 @@ using ..oneL0:
 
 using oneAPI_Support_jll
 
+# oneMKL's DFT library opens libOpenCL.so.1 by name when committing a descriptor, and
+# calls `clGetPlatformIDs`. The support library doesn't link OpenCL, so nothing else
+# loads it; without it, committing fails or hangs unless the system happens to have an
+# OpenCL loader. Loading the JLL makes that name resolve to its library.
+import OpenCL_jll
+
 import Libdl
 
 include("liboneapi_support.jl")
