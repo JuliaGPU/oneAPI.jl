@@ -18,7 +18,7 @@
 # IGC can also fail to fit arguments that are within the limit into registers, so kernels
 # with large arguments whose build fails are built again with them passed through memory.
 #
-# The copies are cached by content (see `argument_buffer`), as kernels are typically
+# The copies are cached by value (see `argument_buffer`), as kernels are typically
 # launched over and over with the same large argument, and a copy to device memory waits
 # for the stream on discrete GPUs.
 
@@ -121,11 +121,15 @@ end
 
 ## host side
 
-# Device copies of spilled arguments, by content. Never written to after the upload, so
-# that a launch can use the copy while another launch with the same value is in flight.
+# Device copies of spilled arguments, by value. Never written to after the upload, so that
+# a launch can use the copy while another launch with the same value is in flight.
+#
+# Values are compared with `===` and hashed with `objectid`, which, unlike their bytes,
+# don't depend on the padding between fields: that isn't initialized, so equal values
+# would otherwise miss the cache.
 struct ArgumentBuffer
     hash::UInt
-    bytes::Vector{UInt8}
+    value::Any
     buf::oneArray{UInt8, 1, oneL0.DeviceBuffer}
 end
 
@@ -141,15 +145,13 @@ const MAX_ARGUMENT_BUFFER_BYTES = 64 * 2^20
 # taken while holding the lock, so that another task evicting the copy from the cache
 # doesn't free it before the launch has taken ownership.
 function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
-    bytes = Base.zeros(UInt8, sizeof(T))
-    GC.@preserve bytes unsafe_store!(convert(Ptr{T}, pointer(bytes)), x)
-    h = hash(bytes)
+    h = objectid(x)
 
     @lock argument_buffers_lock begin
         cache = get!(Vector{ArgumentBuffer}, argument_buffers, (ctx, dev))
         for i in length(cache):-1:1
             entry = cache[i]
-            if entry.hash == h && entry.bytes == bytes
+            if entry.hash == h && entry.value === x
                 deleteat!(cache, i)
                 push!(cache, entry)
                 return oneArray{UInt8, 1}(entry.buf.data, size(entry.buf))
@@ -158,6 +160,8 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
     end
 
     # upload outside of the lock, as this waits for the stream on discrete GPUs
+    bytes = Base.zeros(UInt8, sizeof(T))
+    GC.@preserve bytes unsafe_store!(convert(Ptr{T}, pointer(bytes)), x)
     data = DataRef(release, alloc_managed(oneL0.DeviceBuffer, ctx, dev, length(bytes),
                                           SPILL_ALIGNMENT))
     buf = oneArray{UInt8, 1}(data, (length(bytes),))
@@ -167,13 +171,13 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T) where {T}
     ret = oneArray{UInt8, 1}(buf.data, size(buf))
     evicted = @lock argument_buffers_lock begin
         cache = argument_buffers[(ctx, dev)]
-        push!(cache, ArgumentBuffer(h, bytes, buf))
-        total = sum(entry -> length(entry.bytes), cache)
+        push!(cache, ArgumentBuffer(h, x, buf))
+        total = sum(entry -> length(entry.buf), cache)
         evicted = ArgumentBuffer[]
         while length(cache) > 1 && (length(cache) > MAX_ARGUMENT_BUFFERS ||
                                     total > MAX_ARGUMENT_BUFFER_BYTES)
             entry = popfirst!(cache)
-            total -= length(entry.bytes)
+            total -= length(entry.buf)
             push!(evicted, entry)
         end
         evicted
