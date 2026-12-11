@@ -875,6 +875,17 @@ function large_arg_through_struct!(s)
     end
     return
 end
+struct LargeArgPadded
+    a::Int8
+    b::Int
+end
+function large_arg_padded!(out, t)
+    i = get_global_id()
+    if i <= length(t)
+        @inbounds out[i] = t[i].a + t[i].b
+    end
+    return
+end
 large_arg_many(args...) = return
 large_arg_first(t) = t[1]
 function large_arg_sum!(out, t)
@@ -966,6 +977,19 @@ end
     end
     expected = reduce(hcat, collect.(vals))
     @test Array(out) == hcat(expected, expected)
+
+    # equal values share a copy, also when the padding between their fields differs, as it
+    # can between values that are built again for every launch
+    padded() = ntuple(i -> LargeArgPadded(Int8(i % 3), i), 256)
+    out = oneArray(zeros(Int, 256))
+    copies() = oneAPI.argument_buffers[(context(), device())]
+    launch(large_arg_padded!, 256, out, padded())
+    cached = last(copies())
+    for _ in 1:10
+        launch(large_arg_padded!, 256, out, padded())
+    end
+    @test last(copies()) === cached
+    @test Array(out) == [x.a + x.b for x in padded()]
 
     # arguments that don't fit, also when passing the large ones through memory
     nargs = cld(limit, sizeof(Int))
