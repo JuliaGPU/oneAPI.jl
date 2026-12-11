@@ -95,13 +95,16 @@ mutable struct ZeKernel
     # the throw sites of the kernel's code, which the exceptions it reports refer to
     exception_sites::Vector{ExceptionSite}
 
+    # address of the kernel's relocation table, passed in its state; zero when it has none
+    reloc_table::UInt64
+
     function ZeKernel(mod, name)
         GC.@preserve name begin
             desc_ref = Ref(ze_kernel_desc_t(; pKernelName=pointer(name)))
             handle_ref = Ref{ze_kernel_handle_t}()
             zeKernelCreate(mod, desc_ref, handle_ref)
         end
-        obj = new(mod, handle_ref[], ReentrantLock(), -1, -1, ExceptionSite[])
+        obj = new(mod, handle_ref[], ReentrantLock(), -1, -1, ExceptionSite[], UInt64(0))
 
         finalizer(obj) do obj
             zeKernelDestroy(obj)

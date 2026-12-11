@@ -11,6 +11,16 @@ corrections to unsupported behavior, or changes to support floors; those are lab
 separately below. Patch releases are listed as subsections of the minor release they
 belong to.
 
+## v2.12
+
+*New features*:
+
+- On Julia 1.12 and later, kernels compiled in a package's precompile workload are stored
+  in the package image, including kernels that reference Julia types or boxed values, so a
+  fresh session can launch them without invoking the compiler. `oneAPI.compilations`
+  counts the kernels a session compiled. The compiler is now precompiled only when a GPU
+  is available and the `precompile` preference is enabled.
+
 ## v2.11 (December 2026)
 
 The first operations of a session are much faster, because the precompilation workload
