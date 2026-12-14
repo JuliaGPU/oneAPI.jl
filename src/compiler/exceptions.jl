@@ -61,9 +61,10 @@ const free_report_slots = Dict{Tuple{ZeContext, ZeDevice}, Vector{ReportSlot}}()
 
 KernelState(s::oneStream, kernel::ZeKernel) =
     KernelState(UInt(s.exceptions.report) % UInt64, UInt(s.exceptions.claim) % UInt64,
-                kernel_id(kernel))
+                kernel_id(kernel), kernel.reloc_table)
 # explicitly created queues have no report
-KernelState(::ZeCommandQueue, ::ZeKernel) = KernelState()
+KernelState(::ZeCommandQueue, kernel::ZeKernel) =
+    KernelState(UInt64(0), UInt64(0), UInt64(0), kernel.reloc_table)
 
 # how a launch identifies its kernel in the report. the stream keeps the kernels it launched
 # alive until it has checked the report (see `note_launch!`), so the id is not reused.

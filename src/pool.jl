@@ -111,11 +111,15 @@ function allocate(::Type{oneL0.HostBuffer}, ctx, dev, bytes::Int, alignment::Int
     return buf
 end
 
-# Allocate the memory backing an array, together with its ownership state, and release it.
-# Arrays only allocate and free memory through these.
-function alloc_managed(::Type{B}, ctx, dev, bytes::Int, alignment::Int) where {B}
+# Allocate the memory backing an array or a kernel's relocation table, together with its
+# ownership state, and release it. Arrays only allocate and free memory through these. With
+# `clean`, the memory has no outstanding work, rather than possibly some on the task's stream
+# (which work submitted there is ordered after).
+function alloc_managed(::Type{B}, ctx, dev, bytes::Int, alignment::Int;
+                       clean::Bool=false) where {B}
     if B === oneL0.DeviceBuffer && POOL[] && 0 < bytes && max(bytes, alignment) <= MAX_CHUNK
-        managed = pool_alloc(ctx, dev, bytes, alignment)
+        owner = clean ? nothing : global_stream(ctx, dev)
+        managed = pool_alloc(ctx, dev, bytes, alignment, owner)
         managed === nothing || return managed
     end
     return Managed(allocate(B, ctx, dev, bytes, alignment))
@@ -221,17 +225,16 @@ function take_chunk!(pool::DevicePool, class::Int, owner)
         return FreeChunk(slab, ptr, nothing, false)
     end
     # any freed chunk
-    isempty(free) && return nothing
+    (owner === nothing || isempty(free)) && return nothing
     c = pop!(free)
     c.slab.used += 1
     return c
 end
 
-function pool_alloc(ctx, dev, bytes::Int, alignment::Int)
+function pool_alloc(ctx, dev, bytes::Int, alignment::Int, owner)
     bytes, alignment = atomic_allocation(bytes, alignment)
     chunk = max(MIN_CHUNK, nextpow(2, max(bytes, alignment)))
     class = chunk_class(chunk)
-    owner = global_stream(ctx, dev)
 
     c = with_pool_lock() do
         pool = get!(DevicePool, pools, (ctx, dev))

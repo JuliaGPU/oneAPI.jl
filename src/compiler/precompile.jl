@@ -104,6 +104,7 @@ end
         empty!(eltype_support_cache)
         with_pool_lock(() -> empty!(free_report_slots))
         empty!(_compiler_configs)
+        empty!(reloc_uploaders)
         empty!(oneL0.extension_properties_cache)
         Base.@atomic oneL0.deferred_frees.context = WeakRef()
         Base.@atomic oneAPIKernels.device_limits_cache.limits = oneAPIKernels.DeviceLimitsDict()
@@ -114,6 +115,8 @@ end
     end
 end
 
-# whatever the probe found, keep it and the driver state out of the package image
+# whatever the probe found, keep it and the driver state out of the package image, and
+# count only the kernels compiled by the session that loads it
 precompile_probe[] = nothing
 oneL0.functional[] = false
+compilations[] = 0
