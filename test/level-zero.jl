@@ -567,7 +567,10 @@ function run_direct_submission(preload::Bool)
         Array(a) == Float32[2, 3] || error("wrong result")
         print(loaded)
     """
-    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+    # the child doesn't need coverage, which on Julia 1.10 also disables package images
+    # and makes it compile all of oneAPI.jl
+    cmd = `$(Base.julia_cmd()) --code-coverage=none --pkgimages=yes
+           --project=$(Base.active_project()) -e $script`
     # use our NEO, which the preload case loads
     cmd = addenv(cmd, "ONEAPI_DIRECT_SUBMISSION" => "1", "ZE_ENABLE_ALT_DRIVERS" => nothing,
                  "NEOReadDebugKeys" => nothing, "EnableDirectSubmission" => nothing)
