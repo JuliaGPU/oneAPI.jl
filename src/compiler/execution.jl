@@ -277,8 +277,11 @@ struct HostKernel{F,TT} <: AbstractKernel{F,TT}
     # by every callable that converts to `f`.
     source::Any
 
-    # which arguments `fun` takes through memory, as they are too large to pass by value
-    spill::Union{Nothing, GPUCompiler.ParamSpillPlan}
+    # which arguments `fun` takes through memory, as they are too large to pass by value:
+    # `nothing` or a `GPUCompiler.ParamSpillPlan`. Not a `Union`, as Julia 1.10 then splits
+    # the constructor in `with_source` and copies `f` in both branches, which takes LLVM
+    # minutes to optimize when `f` captures a large tuple.
+    spill::Any
 end
 HostKernel{F,TT}(f, fun::ZeKernel) where {F,TT} = HostKernel{F,TT}(f, fun, nothing, nothing)
 

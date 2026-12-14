@@ -133,7 +133,7 @@ end
     dev = kernel.fun.mod.device
     vals = Any[kernel.f, converted...]
     buffers = oneArray{UInt8, 1, oneL0.DeviceBuffer}[]
-    for param in kernel.spill.spilled
+    for param in (kernel.spill::GPUCompiler.ParamSpillPlan).spilled
         i = param.position
         buf = argument_buffer(ctx, dev, vals[i], param.size, param.align)
         push!(buffers, buf)
