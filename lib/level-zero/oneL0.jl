@@ -200,6 +200,25 @@ end
 # `zeInit`, so they have to be set before.
 const direct_submission_forced = Ref(false)
 
+# Whether the Level Zero loader uses the NEO and IGC from our artifacts, for features we only
+# enable with the stack we tested. `nothing` until `initialize` succeeds; the loader selects
+# its drivers once, at the first `zeInit`, so this is decided once too.
+const bundled_driver = Ref{Union{Nothing, Bool}}(nothing)
+
+# The preferences of the installation docs (`libze_intel_gpu_path`, `libigc_path`, ...) can
+# point the JLLs at system libraries, so check where their products resolve to as well.
+in_artifact_dir(path::String, dir::String) =
+    startswith(normpath(path), joinpath(normpath(dir), ""))
+function uses_bundled_stack()
+    Sys.iswindows() && return false  # only the system driver is available there
+    driver_libraries() == [NEO_jll.libze_intel_gpu] || return false
+    isdefined(NEO_jll, :libigc_jll) || return false
+    igc = NEO_jll.libigc_jll
+    return in_artifact_dir(NEO_jll.libze_intel_gpu_path, NEO_jll.artifact_dir) &&
+           in_artifact_dir(igc.libigc_path, igc.artifact_dir) &&
+           in_artifact_dir(igc.libigdfcl_path, igc.artifact_dir)
+end
+
 # the driver libraries the Level Zero loader will use
 driver_libraries() = filter(!isempty, strip.(split(get(ENV, "ZE_ENABLE_ALT_DRIVERS", ""), ',')))
 
@@ -241,6 +260,7 @@ end
 function initialize(; quiet::Bool=false)
     functional[] = false
     forced = String[]
+    bundled = false
 
     # Driver handles are process-local, so nothing keyed on one may survive into another
     # process through a precompiled image.
@@ -286,6 +306,7 @@ function initialize(; quiet::Bool=false)
         if driver_libraries() == [NEO_jll.libze_intel_gpu]
             Libdl.dlopen(NEO_jll.libze_intel_gpu, RTLD_LAZY | RTLD_DEEPBIND; throw_error=false)
         end
+        bundled = uses_bundled_stack()
     end
 
     initialized = try
@@ -307,6 +328,8 @@ function initialize(; quiet::Bool=false)
         foreach(key -> delete!(ENV, key), forced)
     end
     initialized || return
+    # `zeInit` only succeeds if the first call did, so this is the environment it saw
+    bundled_driver[] === nothing && (bundled_driver[] = bundled)
 
     # Check if there are actually any drivers/devices available
     try

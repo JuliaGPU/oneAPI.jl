@@ -1,6 +1,7 @@
 # Device Intrinsics
 
-When writing custom kernels, you have access to a set of device intrinsics that map to underlying hardware instructions. These are provided by [SPIRVIntrinsics.jl](https://github.com/JuliaGPU/SPIRVIntrinsics.jl) and re-exported by oneAPI.jl.
+Most device intrinsics come from [SPIRVIntrinsics.jl](https://github.com/JuliaGPU/SPIRVIntrinsics.jl).
+oneAPI.jl also provides [sub-group matrix multiply-accumulate](@ref subgroup-matrix).
 
 ## Indexing
 
@@ -43,3 +44,69 @@ Supported types for atomics generally include `Int32`, `Int64`, `UInt32`, `UInt6
 
 Standard math functions from Julia's `Base` are supported within kernels (e.g., `sin`, `cos`, `exp`, `sqrt`).
 
+## [Experimental sub-group matrix multiply-accumulate](@id subgroup-matrix)
+
+On Intel Data Center GPU Max, a sub-group can use the matrix engines (XMX) to compute
+`C + A * B` in one instruction. The supported shape `(M, N, K) = (8, 16, 16)` takes an
+8×16 `Float16` matrix A, a 16×16 `Float16` matrix B and an 8×16 `Float32` matrix C.
+Kernels handle larger products by splitting them into these shapes.
+
+Query `oneAPI.subgroup_matrix_shapes(device(), Float16, Float32)` on the host. If it
+returns `()`, use another implementation. Otherwise, request the instruction's width N
+with `@oneapi sub_group_size=16`. All 16 lanes must execute the call together. Omitting
+the width or requesting another width causes a compilation error with the default
+extensions. KernelInterface 0.4 fixes the width to the backend's preference, which may
+differ from 16.
+
+In `oneAPI.sub_group_f16_f16_matrix_mad_k16(a, b, c)`, lane `l = get_sub_group_local_id()`
+(from 1 to 16) supplies and receives column `l` of each matrix.
+
+| Argument | Type | Element `i` of lane `l` |
+|:---------|:-----|:------------------------|
+| `a` | `NTuple{8, VecElement{Int16}}` | the bits of `A[i, l]` |
+| `b` | `NTuple{8, VecElement{Int32}}` | the bits of `B[2i-1, l]` in the low and of `B[2i, l]` in the high 16 bits |
+| `c` | `NTuple{8, VecElement{Float32}}` | `C[i, l]` |
+| result | `NTuple{8, VecElement{Float32}}` | `(C + A * B)[i, l]` |
+
+The following kernel uses a single sub-group with inputs and output in global memory.
+
+```julia
+using oneAPI
+
+function mad_kernel(d, a, b, c)
+    l = get_sub_group_local_id()
+    av = ntuple(i -> VecElement(reinterpret(Int16, a[i, l])), Val(8))
+    bv = ntuple(Val(8)) do i
+        lo = reinterpret(UInt16, b[2i - 1, l])
+        hi = reinterpret(UInt16, b[2i, l])
+        VecElement((UInt32(lo) | UInt32(hi) << 16) % Int32)
+    end
+    cv = ntuple(i -> VecElement(c[i, l]), Val(8))
+    dv = oneAPI.sub_group_f16_f16_matrix_mad_k16(av, bv, cv)
+    for i in 1:8
+        d[i, l] = dv[i].value
+    end
+    return
+end
+
+A, B, C = rand(Float16, 8, 16), rand(Float16, 16, 16), rand(Float32, 8, 16)
+if (8, 16, 16) in oneAPI.subgroup_matrix_shapes(device(), Float16, Float32)
+    d = oneArray{Float32}(undef, 8, 16)
+    @oneapi items=16 sub_group_size=16 mad_kernel(d, oneArray(A), oneArray(B), oneArray(C))
+    D = Array(d)
+else
+    D = C + Float32.(A) * Float32.(B)
+end
+```
+
+This operation requires graphics IP 12.60, the bundled rolling driver (NEO build
+39758 or newer) and its bundled compiler. The LTS stack, system drivers selected with
+`ZE_ENABLE_ALT_DRIVERS` and [system libraries](@ref "Using System Libraries (Advanced)")
+are excluded. Artifact overrides through `Overrides.toml` are undetected and unsupported.
+Arc GPUs use a different instruction width. The order and precision of floating-point
+operations are implementation-defined.
+
+```@docs
+oneAPI.subgroup_matrix_shapes
+oneAPI.sub_group_f16_f16_matrix_mad_k16
+```

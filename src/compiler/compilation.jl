@@ -217,6 +217,72 @@ function _driver_supports_bfloat16_spirv(dev=device())
     return arch_release >= (12, 55) && arch_release ∉ ((12, 70), (12, 71))
 end
 
+"""
+    oneAPI.subgroup_matrix_shapes(dev, TA, TC)
+
+Return the shapes of sub-group matrix multiply-accumulate instructions on `dev`.
+
+The result is a tuple of `(M, N, K)` shapes that kernels on device `dev` can use with this
+version of oneAPI.jl and the selected driver, for inputs of element type `TA` and an
+accumulator of element type `TC`. It is empty when there are none, in which case kernels
+have to use another implementation.
+
+A shape describes a single instruction executed by one sub-group, not a work-group tile.
+`N` is the sub-group width it runs at: a kernel using a shape has to be launched with
+`sub_group_size = N`.
+
+Currently, the only shape is `(8, 16, 16)`, for `Float16` inputs with `Float32`
+accumulation (see [`oneAPI.sub_group_f16_f16_matrix_mad_k16`](@ref)), on Data Center GPU
+Max devices with the driver that oneAPI.jl provides.
+
+!!! warning
+    This function is experimental, and may change or be removed in a minor release.
+"""
+function subgroup_matrix_shapes(dev, ::Type{TA}, ::Type{TC}) where {TA, TC}
+    (TA, TC) == (Float16, Float32) || return ()
+    return _subgroup_matrix_shapes(dev)
+end
+
+# The Float16 to Float32 shapes of the SPV_INTEL_subgroup_matrix_multiply_accumulate
+# instruction, which both `subgroup_matrix_shapes` and `_compiler_config` go by.
+#
+# XXX: this is an allow-list of tested configurations rather than a query: Level Zero has no
+#      query for the supported shapes, and IGC terminates the process when it can't compile
+#      a module (intel/intel-graphics-compiler#452), so we can't probe either. Neither the
+#      offered sub-group sizes nor ZE_INTEL_DEVICE_MODULE_EXP_FLAG_DPAS are sufficient: Arc
+#      (Xe-HPG) has DPAS and offers SIMD16, but executes it at SIMD8, and IGC rejects the
+#      16-lane form there. So we only admit Xe-HPC (graphics IP 12.60) on the rolling
+#      stack, and only with the NEO and IGC from our artifacts (`oneL0.bundled_driver`),
+#      as a system NEO may come with another IGC. Replacing those artifacts through an
+#      `Overrides.toml` isn't detected, and isn't supported. NEO build 39758 is the one we
+#      compiled the instruction for PVC with offline, not a known first-good release, and
+#      no build has been verified by executing it.
+function _subgroup_matrix_shapes(lts::Bool, bundled::Bool, ip, driver::VersionNumber,
+                                 sub_group_sizes)
+    (lts || !bundled || ip === nothing) && return ()
+    (Int(ip >> 22), Int((ip >> 14) & 0xff)) == (12, 60) || return ()
+    # Level Zero reports NEO's build number as the patch version of the driver
+    driver.patch >= 39758 || return ()
+    16 in sub_group_sizes || return ()
+    return ((8, 16, 16),)
+end
+function _subgroup_matrix_shapes(dev, sub_group_sizes=nothing)
+    (oneL0.LTS[] || oneL0.bundled_driver[] !== true) && return ()
+    sizes = @something(sub_group_sizes, oneL0.compute_properties(dev).subGroupSizes)
+    return _subgroup_matrix_shapes(false, true, oneL0.ip_version(dev),
+                                   oneL0.properties(dev.driver).driverVersion, sizes)
+end
+
+# The instruction's N is the sub-group width, so only allow it in kernels that requested the
+# width of a shape: elsewhere, using it fails to compile instead of producing a module that
+# IGC may reject or miscompile.
+function _subgroup_matrix_extension!(extensions, shapes, sub_group_size)
+    if sub_group_size !== nothing && any(shape -> shape[2] == sub_group_size, shapes)
+        push!(extensions, "SPV_INTEL_subgroup_matrix_multiply_accumulate")
+    end
+    return extensions
+end
+
 # The atomic operations that GPUCompiler may select SPIR-V instructions for; the others are
 # implemented with compare-and-swap loops.
 function _atomics_capabilities(dev, properties; supports_fp16, supports_fp64)
@@ -251,6 +317,7 @@ end
     supports_fp16 = support.float16
     supports_fp64 = support.float64
 
+    sizes = nothing
     if sub_group_size !== nothing
         sizes = oneL0.compute_properties(dev).subGroupSizes
         sub_group_size in sizes ||
@@ -278,6 +345,10 @@ end
         supports_bfloat16 = _driver_supports_bfloat16_spirv(dev)
         if supports_bfloat16
             push!(extensions, "SPV_KHR_bfloat16")
+        end
+        if sub_group_size !== nothing
+            _subgroup_matrix_extension!(extensions, _subgroup_matrix_shapes(dev, sizes),
+                                        sub_group_size)
         end
     end
     extensions_str = join(map(ext -> "+$ext", extensions), ",")

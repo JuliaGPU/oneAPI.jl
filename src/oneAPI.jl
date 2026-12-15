@@ -46,6 +46,7 @@ include("device/runtime.jl")
 include("device/array.jl")
 include("device/quirks.jl")
 include("device/atomics.jl")
+include("device/matrix.jl")
 
 # essential stuff
 include("context.jl")

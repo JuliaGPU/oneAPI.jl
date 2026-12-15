@@ -11,6 +11,16 @@ corrections to unsupported behavior, or changes to support floors; those are lab
 separately below. Patch releases are listed as subsections of the minor release they
 belong to.
 
+## v2.12 (unreleased)
+
+*New features*:
+
+- Experimental support for the matrix engines of Data Center GPU Max devices: kernels
+  launched with `@oneapi sub_group_size=16` can use
+  `oneAPI.sub_group_f16_f16_matrix_mad_k16`, a sub-group matrix multiply-accumulate of
+  `Float16` inputs into `Float32`, where `oneAPI.subgroup_matrix_shapes` reports it as
+  supported.
+
 ## v2.11 (December 2026)
 
 The first operations of a session are much faster, because the precompilation workload
