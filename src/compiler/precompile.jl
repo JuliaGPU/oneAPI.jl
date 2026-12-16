@@ -47,6 +47,10 @@ if _precompile_lts ? SPIRV_LLVM_Translator_jll.is_available() :
                     # Exercise the launch-side cache path and serialize its portable SPIR-V
                     # image.
                     compile_or_lookup(job)
+
+                    # reflection compiles with stages of its own, which launches don't run
+                    GPUCompiler.code_llvm(devnull, job)
+                    GPUCompiler.code_native(devnull, job)
                 end
             end
         end
