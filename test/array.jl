@@ -18,6 +18,17 @@ import Adapt
   @test collect(oneAPI.fill(1, 2, 2)) == ones(Int, 2, 2)
 end
 
+@testset "oneDeviceArray constructors" begin
+  ptr = reinterpret(Core.LLVMPtr{Float32,oneAPI.AS.CrossWorkgroup}, C_NULL)
+  # dimensions of different integer types
+  for dims in ((2, 3), (UInt8(2), UInt8(3)), (Int32(2), UInt8(3)))
+    @test size(oneDeviceArray(dims, ptr)) === (2, 3)
+    @test size(oneDeviceArray{Float32}(dims, ptr)) === (2, 3)
+    @test size(oneDeviceArray{Float32,2}(dims, ptr)) === (2, 3)
+    @test size(oneDeviceArray{Float32,2,oneAPI.AS.CrossWorkgroup}(dims, ptr)) === (2, 3)
+  end
+end
+
 @testset "element type checks" begin
   if !float64_supported
     @test_throws "Float64 is not supported" oneArray{Float64}(undef, 1)
