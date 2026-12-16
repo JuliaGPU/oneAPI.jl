@@ -210,6 +210,9 @@ function __init__()
         # XXX: work around an issue with SYCL/Level Zero interoperability
         #      (see JuliaGPU/oneAPI.jl#417)
         ENV["SYCL_PI_LEVEL_ZERO_BATCH_SIZE"] = "1"
+
+        # last, so that the compiler runs with everything loaded so far
+        GPUCompiler.freeze!(initialization_world)
     end
     return nothing
 end

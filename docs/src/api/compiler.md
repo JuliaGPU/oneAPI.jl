@@ -222,6 +222,10 @@ end
 @device_code_llvm @oneapi groups=1 items=1 sum_kernel_v2!(result, data)
 ```
 
+## Compiler Development
+
+The compiler runs as it was defined when oneAPI.jl finished loading, so that it can keep using the code that was precompiled for it when packages loaded afterwards invalidate some of that code. Kernel launches and the reflection tools above both work this way. A consequence is that changes to the compiler that Revise.jl makes in a running session, e.g., to oneAPI.jl's or GPUCompiler.jl's compiler code, are not picked up. When working on the compiler, call `GPUCompiler.unfreeze_compiler!()` to use the latest definitions instead, for the rest of the session. Kernels that were already compiled stay cached, so use a new kernel or restart Julia to check a change.
+
 ## Profiling
 
 For performance profiling, see the [Performance Guide](@ref).
