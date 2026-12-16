@@ -980,16 +980,21 @@ end
         @test Array(out) == collect(captured)
     end
 
-    # arguments below the limit that IGC fails to fit in registers ("Kernel inputs exceed
-    # total register size") are passed through memory when the build fails. before
-    # libigc_jll 2.41.5+8, debug builds of IGC aborted on that failure on Gen12 (Iris Xe)
-    # instead of reporting it (intel/intel-graphics-compiler#497).
-    t = ntuple(i -> UInt8(i % 7), 1976)
-    out = oneArray(zeros(Int, 1))
-    k = @oneapi launch=false large_arg_sum!(out, t)
-    @test k.spill !== nothing
-    launch(large_arg_sum!, 1, out, t)
-    @test Array(out)[] == sum(Int, t)
+    # arguments below the limit that IGC fails to fit in registers are passed through
+    # memory when the build fails. each byte of the tuple is a 4-byte input, so on PVC
+    # (128 GRFs of 64 bytes) the inputs end in the last registers from about 1960 bytes:
+    # register allocation fails for some sizes, and larger ones exceed the register file.
+    # before libigc_jll 2.41.5+10, release builds of IGC left the former out of the binary
+    # instead of failing the build, and debug builds aborted on both
+    # (intel/intel-graphics-compiler#497, #512 and #514).
+    for N in (1964, 1965, 1966, 1967, 1976)
+        t = ntuple(i -> UInt8(i % 7), N)
+        out = oneArray(zeros(Int, 1))
+        k = @oneapi launch=false large_arg_sum!(out, t)
+        N == 1976 && @test k.spill !== nothing
+        launch(large_arg_sum!, 1, out, t)
+        @test Array(out)[] == sum(Int, t)
+    end
 
     # launches with different values, and the same ones again, without waiting for the
     # previous launches: each must see its own value. more values than the device copies
