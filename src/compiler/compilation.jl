@@ -233,7 +233,7 @@ A shape describes a single instruction executed by one sub-group, not a work-gro
 
 Currently, the only shape is `(8, 16, 16)`, for `Float16` inputs with `Float32`
 accumulation (see [`oneAPI.sub_group_f16_f16_matrix_mad_k16`](@ref)), on Data Center GPU
-Max devices with the driver that oneAPI.jl provides.
+Max devices on Linux with NEO build 33578 or newer and `ONEAPI_LTS` disabled.
 
 !!! warning
     This function is experimental, and may change or be removed in a minor release.
@@ -246,30 +246,24 @@ end
 # The Float16 to Float32 shapes of the SPV_INTEL_subgroup_matrix_multiply_accumulate
 # instruction, which both `subgroup_matrix_shapes` and `_compiler_config` go by.
 #
-# XXX: this is an allow-list of tested configurations rather than a query: Level Zero has no
-#      query for the supported shapes, and IGC terminates the process when it can't compile
-#      a module (intel/intel-graphics-compiler#452), so we can't probe either. Neither the
-#      offered sub-group sizes nor ZE_INTEL_DEVICE_MODULE_EXP_FLAG_DPAS are sufficient: Arc
-#      (Xe-HPG) has DPAS and offers SIMD16, but executes it at SIMD8, and IGC rejects the
-#      16-lane form there. So we only admit Xe-HPC (graphics IP 12.60) on the rolling
-#      stack, and only with the NEO and IGC from our artifacts (`oneL0.bundled_driver`),
-#      as a system NEO may come with another IGC. Replacing those artifacts through an
-#      `Overrides.toml` isn't detected, and isn't supported. NEO build 39758 is the one we
-#      compiled the instruction for PVC with offline, not a known first-good release, and
-#      no build has been verified by executing it.
-function _subgroup_matrix_shapes(lts::Bool, bundled::Bool, ip, driver::VersionNumber,
-                                 sub_group_sizes)
-    (lts || !bundled || ip === nothing) && return ()
+# Level Zero doesn't report the supported shapes, and probing can terminate the
+# process in IGC (intel/intel-graphics-compiler#452). Arc offers SIMD16 and DPAS,
+# for example, but only supports the SIMD8 form. Restrict this form to Xe-HPC.
+#
+# The oldest reported working stack is a Max 1550 with system NEO 25.18.33578
+# and IGC 2.11.37 (JuliaGPU/oneAPI.jl#815). Level Zero reports the NEO build
+# as the patch version of the driver. It doesn't identify the paired IGC.
+function _subgroup_matrix_shapes(lts::Bool, ip, driver::VersionNumber, sub_group_sizes)
+    (lts || ip === nothing) && return ()
     (Int(ip >> 22), Int((ip >> 14) & 0xff)) == (12, 60) || return ()
-    # Level Zero reports NEO's build number as the patch version of the driver
-    driver.patch >= 39758 || return ()
+    driver.patch >= 33578 || return ()
     16 in sub_group_sizes || return ()
     return ((8, 16, 16),)
 end
 function _subgroup_matrix_shapes(dev, sub_group_sizes=nothing)
-    (oneL0.LTS[] || oneL0.bundled_driver[] !== true) && return ()
+    Sys.islinux() || return ()
     sizes = @something(sub_group_sizes, oneL0.compute_properties(dev).subGroupSizes)
-    return _subgroup_matrix_shapes(false, true, oneL0.ip_version(dev),
+    return _subgroup_matrix_shapes(oneL0.LTS[], oneL0.ip_version(dev),
                                    oneL0.properties(dev.driver).driverVersion, sizes)
 end
 

@@ -70,33 +70,25 @@ driver = oneL0.properties(dev.driver).driverVersion
 @testset "admission" begin
     ipv(arch, release) = UInt32(arch) << 22 | UInt32(release) << 14 | UInt32(4)
     pvc, dg2, iris, xe2 = ipv(12, 60), ipv(12, 55), ipv(12, 0), ipv(20, 1)
-    floor, newer, older = v"1.3.39758", v"1.6.40734", v"1.3.33276"
-    admitted(; lts = false, bundled = true, ip = pvc, driver = floor, sizes = (16, 32)) =
-        oneAPI._subgroup_matrix_shapes(lts, bundled, ip, driver, sizes)
+    admitted(; lts = false, ip = pvc, driver = v"1.3.33578", sizes = (16, 32)) =
+        oneAPI._subgroup_matrix_shapes(lts, ip, driver, sizes)
 
     @test admitted() == ((8, 16, 16),)
-    @test admitted(driver = newer) == ((8, 16, 16),)
-    @test admitted(driver = older) == ()
     @test admitted(lts = true) == ()
-    @test admitted(bundled = false) == ()
+    @test admitted(driver = v"1.3.39758") == ((8, 16, 16),)
+    @test admitted(driver = v"1.6.40734") == ((8, 16, 16),)
+    @test admitted(driver = v"1.3.33577") == ()
     @test admitted(ip = nothing) == ()
     @test admitted(ip = dg2, sizes = (8, 16, 32)) == ()   # DPAS, but at SIMD8
     @test admitted(ip = iris, sizes = (8, 16, 32)) == ()
     @test admitted(ip = xe2) == ()                        # not tested yet
     @test admitted(sizes = (32,)) == ()
 
-    # decided by the first initialization, from the libraries the loader was pointed at
-    @test oneL0.bundled_driver[] isa Bool
-    @test oneL0.bundled_driver[] == oneL0.uses_bundled_stack()
-    @test shapes == oneAPI._subgroup_matrix_shapes(oneL0.LTS[], oneL0.bundled_driver[], ip,
-                                                   driver, sizes)
-
-    # JLL path preferences can point the products elsewhere
-    @test oneL0.in_artifact_dir("/depot/artifacts/abc/lib/libigc.so", "/depot/artifacts/abc")
-    @test oneL0.in_artifact_dir("/depot/artifacts/abc/lib/libigc.so", "/depot/artifacts/abc/")
-    @test !oneL0.in_artifact_dir("/depot/artifacts/abcd/lib/libigc.so", "/depot/artifacts/abc")
-    @test !oneL0.in_artifact_dir("/usr/lib/libigc.so", "/depot/artifacts/abc")
-    @test !oneL0.in_artifact_dir("/depot/artifacts/abc/../x/libigc.so", "/depot/artifacts/abc")
+    if Sys.islinux()
+        @test shapes == admitted(; lts = oneL0.LTS[], ip, driver, sizes)
+    else
+        @test shapes == ()
+    end
     @test oneAPI.subgroup_matrix_shapes(dev, Float32, Float32) == ()
     @test oneAPI.subgroup_matrix_shapes(dev, Int8, Int32) == ()
     @test oneAPI.subgroup_matrix_shapes(dev, Float16, Float16) == ()

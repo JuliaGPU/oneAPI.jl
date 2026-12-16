@@ -99,12 +99,15 @@ else
 end
 ```
 
-This operation requires graphics IP 12.60, the bundled rolling driver (NEO build
-39758 or newer) and its bundled compiler. The LTS stack, system drivers selected with
-`ZE_ENABLE_ALT_DRIVERS` and [system libraries](@ref "Using System Libraries (Advanced)")
-are excluded. Artifact overrides through `Overrides.toml` are undetected and unsupported.
-Arc GPUs use a different instruction width. The order and precision of floating-point
-operations are implementation-defined.
+This operation requires graphics IP 12.60 on Linux, a sub-group width of 16 and
+NEO build 33578 or newer. Both the bundled driver and [system libraries](@ref "Using System Libraries (Advanced)")
+are supported. Setting `ONEAPI_LTS=1` disables the operation.
+
+The oldest reported working combination is NEO 25.18.33578 with IGC 2.11.37 on a
+Max 1550. The shape query checks the driver build but cannot check which compiler
+a system installation pairs with it. An incompatible compiler can terminate the
+process when building a kernel. Arc GPUs use a different instruction width.
+The order and precision of floating-point operations are implementation-defined.
 
 ```@docs
 oneAPI.subgroup_matrix_shapes

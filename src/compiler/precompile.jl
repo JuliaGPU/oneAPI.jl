@@ -119,5 +119,4 @@ end
 # count only the kernels compiled by the session that loads it
 precompile_probe[] = nothing
 oneL0.functional[] = false
-oneL0.bundled_driver[] = nothing
 compilations[] = 0
