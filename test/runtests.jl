@@ -42,10 +42,32 @@ args = parse_args(ARGS)
 const spread_gpus = lowercase(get(ENV, "ONEAPI_TEST_SPREAD_GPUS", "")) in ("1", "true", "yes")
 worker_env = Vector{Pair{String, String}}()
 
+# Workers share the device, so unless the number of jobs is set explicitly, cap it by device
+# memory too: each worker needs room for its context, compiled modules and per-test
+# allocations. This uses the total memory, as Level Zero only reports free memory through
+# Sysman, and only the first device's, also when spreading workers over several GPUs.
+# Integrated GPUs allocate from host memory, so there a worker's host budget has to cover
+# the Julia process as well as its device allocations.
+const gpu_memory_per_worker = 1 * 2^30
+const host_memory_per_worker = 3 * 2^30
+jobs_kwargs = let dev = first(oneAPI.devices())
+    device_memory = sum(props -> props.totalSize, oneL0.memory_properties(dev))
+    max_default_jobs = max(1, device_memory ÷ gpu_memory_per_worker)
+    integrated = is_integrated(dev)
+    @info "Parallelism budget" device = oneL0.properties(dev).name integrated device_memory =
+        Base.format_bytes(device_memory) max_default_jobs
+    if integrated
+        (; max_default_jobs, memory_per_worker = host_memory_per_worker + gpu_memory_per_worker)
+    else
+        (; max_default_jobs)
+    end
+end
+
 # Workers share one device but cannot see each other's allocations, so give each an equal
 # share of device memory: the pool's proactive GC then kicks in before the workers
 # collectively exhaust the card (important on 8GB consumer GPUs).
-njobs = something(args.jobs, Some(ParallelTestRunner.default_njobs()))[]
+njobs = max(1, @something(args.jobs, tryparse(Int, get(ENV, "PTR_NUM_JOBS", "")),
+                          ParallelTestRunner.default_njobs(; jobs_kwargs...)))
 push!(worker_env, "ONEAPI_MEMORY_LIMIT" => "$(max(1, 100 ÷ njobs))%")
 
 device_claim_code = :()
@@ -217,5 +239,5 @@ end
 
 # Retry test failures once to give a chance to memory-pressure related failures to pass
 runtests(oneAPI, args; testsuite, init_code, init_worker_code, env = worker_env,
-    recycle_on_failure = true, retries = 1
+    jobs_kwargs..., recycle_on_failure = true, retries = 1
 )
