@@ -205,6 +205,21 @@ function compiler_config(dev; kwargs...)
         end
     end
 end
+
+# Whether the driver's IGC rounds the results of bfloat16 arithmetic correctly. Before 2.43,
+# IGC rounds those of additions, subtractions and multiplications towards zero on devices
+# without native bfloat16 arithmetic (intel/intel-graphics-compiler@0a505024a, #783).
+# libigc_jll carries a backport of that fix since 2.41.5+7, but NEO_jll's compat can't
+# require that build, so check the version that is loaded (`jll_igc`, `nothing` when the
+# driver isn't the one from the JLLs). For other drivers, require NEO 26.44 (build 40734),
+# the first release with IGC 2.43; Level Zero reports the NEO build as the patch version of
+# the driver. This assumes a driver's NEO build implies its IGC version, as in Intel's Linux
+# releases; Intel's Windows drivers report NEO builds too, but don't name their IGC.
+function _igc_rounds_bfloat16(jll_igc::Union{Nothing,VersionNumber}, driver_build::Integer)
+    jll_igc === nothing && return driver_build >= 40734
+    return v"2.41.5+7" <= jll_igc < v"2.41.6" || jll_igc >= v"2.43"
+end
+
 # Whether the driver's SPIR-V runtime accepts the SPV_KHR_bfloat16 extension.
 #
 # XXX: this mirrors IGC's platform table, because IGC terminates the process when a module
@@ -218,6 +233,8 @@ end
 function _driver_supports_bfloat16_spirv(dev=device())
     @static isdefined(Core, :BFloat16) || return false
     oneL0.LTS[] && return false
+    _igc_rounds_bfloat16(oneL0.jll_igc_version[],
+                         oneL0.properties(dev.driver).driverVersion.patch) || return false
     ip = oneL0.ip_version(dev)
     ip === nothing && return false
     arch_release = (Int(ip >> 22), Int((ip >> 14) & 0xff))
