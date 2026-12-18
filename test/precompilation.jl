@@ -34,10 +34,11 @@ if GPUCompiler.supports_relocatable_ir() && LLVM.version() >= v"17"
         """)
 
         env = copy(ENV)
+        pathsep = Sys.iswindows() ? ';' : ':'
         # the workload goes last: preferences are only read from the first entry
-        env["JULIA_LOAD_PATH"] = join([Base.load_path()..., load_path], ':')
+        env["JULIA_LOAD_PATH"] = join([Base.load_path()..., load_path], pathsep)
         # keep the cache files out of the user's depot
-        env["JULIA_DEPOT_PATH"] = join([depot, DEPOT_PATH...], ':')
+        env["JULIA_DEPOT_PATH"] = join([depot, DEPOT_PATH...], pathsep)
         jl = Base.julia_cmd()
         # coverage-enabled sessions reject precompiled code for tracked packages
         filter!(arg -> !startswith(arg, "--code-coverage"), jl.exec)

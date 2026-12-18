@@ -2,7 +2,8 @@ using oneAPI.oneL0
 
 # ensure that the driver we loaded is a versioned library, matching the Level Zero loader.
 # otherwise we risk loading multiple drivers, e.g., if a system driver is available.
-if oneL0.NEO_jll.is_available()
+# (on Windows, oneAPI.jl uses the installed driver, and doesn't depend on NEO_jll)
+if isdefined(oneL0, :NEO_jll) && oneL0.NEO_jll.is_available()
     @test endswith(oneL0.NEO_jll.libze_intel_gpu, ".1")
 
     # child processes inherit LD_LIBRARY_PATH, where a system driver's directory would
@@ -535,14 +536,15 @@ script = raw"""
 cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) --threads=4 -e $script`
 cmd = addenv(cmd, "NEOReadDebugKeys" => "1", "AllocateSharedAllocationsWithCpuAndGpuStorage" => "1")
 # Only our NEO_jll build carries the fix; skip with a system driver (e.g. on Aurora, where
-# preferences point NEO_jll at /usr/lib64).
-NEO_jll = oneL0.NEO_jll
-system_driver = !startswith(NEO_jll.libze_intel_gpu, NEO_jll.artifact_dir)
+# preferences point NEO_jll at /usr/lib64, or on Windows, which doesn't use NEO_jll).
+system_driver = !isdefined(oneL0, :NEO_jll) ||
+                !startswith(oneL0.NEO_jll.libze_intel_gpu, oneL0.NEO_jll.artifact_dir)
 @test success(pipeline(cmd, stdout=stdout, stderr=stderr)) skip=system_driver
 
 end
 
-@testset "direct submission" begin
+# these tests import NEO_jll to exercise its driver, which oneAPI.jl doesn't use on Windows
+isdefined(oneL0, :NEO_jll) && @testset "direct submission" begin
 
 # NEO reads the debug keys that force direct submission when it is loaded, so oneAPI.jl can
 # only set them if NEO isn't loaded yet; otherwise it warns. NEO_jll loads it itself unless
