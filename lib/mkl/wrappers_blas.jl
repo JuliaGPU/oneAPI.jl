@@ -1189,13 +1189,13 @@ function trsm(side::Char,
     trsm!(side, uplo, transa, diag, alpha, A, copy(B))
 end
 
-# out-of-place "variants": C = alpha * op(A) * B + beta * C and C = alpha * op(A) \ B + beta * C
-# (or B * op(A) resp. B / op(A) for side = 'R'). B is left untouched.
-for (mmname_variant, smname_variant, elty) in
-        ((:onemklDtrmm_variant, :onemklDtrsm_variant, :Float64),
-         (:onemklStrmm_variant, :onemklStrsm_variant, :Float32),
-         (:onemklZtrmm_variant, :onemklZtrsm_variant, :ComplexF64),
-         (:onemklCtrmm_variant, :onemklCtrsm_variant, :ComplexF32))
+# out-of-place trmm "variant": C = alpha * op(A) * B + beta * C (or B * op(A) for side = 'R').
+# B is left untouched.
+for (mmname_variant, elty) in
+        ((:onemklDtrmm_variant, :Float64),
+         (:onemklStrmm_variant, :Float32),
+         (:onemklZtrmm_variant, :ComplexF64),
+         (:onemklCtrmm_variant, :ComplexF32))
     @eval begin
         function trmm!(side::Char,
                        uplo::Char,
@@ -1221,33 +1221,60 @@ for (mmname_variant, smname_variant, elty) in
             $mmname_variant(sycl_queue(queue), side, uplo, transa, diag, m, n, alpha, A, lda, B, ldb, beta, C, ldc)
             C
         end
-
-        function trsm!(side::Char,
-                       uplo::Char,
-                       transa::Char,
-                       diag::Char,
-                       alpha::Number,
-                       beta::Number,
-                       A::oneStridedMatrix{$elty},
-                       B::oneStridedMatrix{$elty},
-                       C::oneStridedMatrix{$elty})
-            m, n = size(B)
-            mA, nA = size(A)
-            if mA != nA throw(DimensionMismatch("A must be square")) end
-            if nA != (side == 'L' ? m : n) throw(DimensionMismatch("trsm!")) end
-            if size(C) != (m, n) throw(DimensionMismatch("C must have the same size as B")) end
-            lda = max(1,stride(A,2))
-            ldb = max(1,stride(B,2))
-            ldc = max(1,stride(C,2))
-            # the variant reads C regardless of beta (unlike gemm), and trsm leaks NaNs
-            # from an uninitialized C into the result
-            iszero(beta) && fill!(C, zero($elty))
-            queue = global_queue(context(A), device(A))
-            $smname_variant(sycl_queue(queue), side, uplo, transa, diag, m, n, alpha, A, lda, B, ldb, beta, C, ldc)
-            C
-        end
     end
 end
+
+# out-of-place trsm: C = alpha * op(A) \ B + beta * C (or B / op(A) for side = 'R'), solving
+# with the original contents of B. B is left untouched unless C overlaps it, and C must not
+# overlap A. With beta == 0, the prior contents of C are ignored.
+#
+# This solves in place on C or a copy of B instead of calling oneMKL's out-of-place overload,
+# which allocates the same temporary internally and combines it with C in a SYCL kernel that
+# IGC on Windows miscompiles, losing the device for ComplexF32 (an OpSelect of a generic and
+# a private pointer; intel/intel-graphics-compiler#398 is a related OpPhi case).
+function trsm!(side::Char,
+               uplo::Char,
+               transa::Char,
+               diag::Char,
+               alpha::Number,
+               beta::Number,
+               A::oneStridedMatrix{T},
+               B::oneStridedMatrix{T},
+               C::oneStridedMatrix{T}) where T<:onemklFloat
+    m, n = size(B)
+    mA, nA = size(A)
+    if mA != nA throw(DimensionMismatch("A must be square")) end
+    if nA != (side == 'L' ? m : n) throw(DimensionMismatch("trsm!")) end
+    if size(C) != (m, n) throw(DimensionMismatch("C must have the same size as B")) end
+    alpha, beta = convert(T, alpha), convert(T, beta)
+    # oneMKL addresses C through its leading dimension, so its columns must be contiguous
+    addressable = stride(C, 1) == 1 && stride(C, 2) >= max(1, m)
+    # the temporary and the Julia-side copies belong on the device and in the context the
+    # solve runs in, i.e. A's, which need not be the task's
+    ctx, dev = context(A), device(A)
+    foreign = ctx != context() || dev != device()
+    task_local_storage(:ZeContext, ctx) do
+        task_local_storage(:ZeDevice, dev) do
+            if iszero(beta) && addressable && (C === B || !Base.mightalias(B, C))
+                C === B || copyto!(C, B)
+                trsm!(side, uplo, transa, diag, alpha, A, C)
+            else
+                # waits for the solve before combining its result with C
+                X = trsm!(side, uplo, transa, diag, alpha, A, copy(B))
+                if iszero(beta)
+                    copyto!(C, X)
+                else
+                    C .= X .+ beta .* C
+                end
+            end
+            # the work went to the stream of A's context and device, which the task's
+            # `synchronize` doesn't wait for
+            foreign && synchronize()
+        end
+    end
+    C
+end
+
 function trmm!(side::Char,
                uplo::Char,
                transa::Char,

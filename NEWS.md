@@ -21,6 +21,12 @@ belong to.
   `Float16` inputs into `Float32`, where `oneAPI.subgroup_matrix_shapes` reports it as
   supported.
 
+*Bug fixes*:
+
+- The out-of-place `oneMKL.trsm!` gave wrong results when C was a view with a row stride,
+  or, with a zero `beta`, when C was or overlapped B. It no longer uses oneMKL's out-of-place
+  solve, which loses the device for `ComplexF32` on Windows.
+
 ## v2.11 (December 2026)
 
 The first operations of a session are much faster, because the precompilation workload

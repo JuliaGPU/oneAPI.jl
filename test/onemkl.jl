@@ -843,6 +843,47 @@ end
             dC = oneArray(fill(T(NaN), m, n))
             oneMKL.trsm!('L','U','N','N',alpha,dA,dB,dC)
             @test alpha*(A\B) ≈ Array(dC)
+
+            # C may be B itself
+            dC = copy(dB)
+            oneMKL.trsm!('L','U','N','N',alpha,beta,dA,dC,dC)
+            @test alpha*(A\B) + beta*B ≈ Array(dC)
+            dC = copy(dB)
+            oneMKL.trsm!('L','U','N','N',alpha,zero(T),dA,dC,dC)
+            @test alpha*(A\B) ≈ Array(dC)
+
+            # C partially overlapping B
+            for b in (zero(T), beta)
+                dP = oneArray(hcat(B, C[:, 1]))
+                P = Array(dP)
+                oneMKL.trsm!('L','U','N','N',alpha,b,dA,view(dP,:,1:n),view(dP,:,2:n+1))
+                @test alpha*(A\P[:,1:n]) + b*P[:,2:n+1] ≈ Array(dP)[:,2:n+1]
+            end
+
+            # C with a row stride oneMKL can't address; with beta = 0, its contents must not
+            # matter either
+            for b in (zero(T), beta)
+                dP = oneArray(fill(T(NaN), 2m, n))
+                Cv = iszero(b) ? fill(T(Inf), m, n) : Array(dC)
+                dP[1:2:end, :] = oneArray(Cv)
+                oneMKL.trsm!('L','U','N','N',alpha,b,dA,dB,view(dP,1:2:2m,:))
+                @test (iszero(b) ? alpha*(A\B) : alpha*(A\B) + b*Cv) ≈ Array(dP)[1:2:end,:]
+                @test all(isnan, Array(dP)[2:2:end,:])
+            end
+
+            # the temporaries are allocated with the operands, not in the task's context, and
+            # their stream is done when the call returns, as the task doesn't wait for it
+            ctx = oneL0.ZeContext(oneAPI.driver())
+            s = oneAPI.global_stream(context(dA), oneAPI.device(dA))
+            for b in (zero(T), beta)
+                dC = oneArray(C)
+                synchronize()
+                task_local_storage(:ZeContext, ctx) do
+                    oneMKL.trsm!('L','U','N','N',alpha,b,dA,dB,dC)
+                end
+                @test Base.isdone(s.immediate) && Base.isdone(oneAPI.stream_queue(s))
+                @test alpha*(A\B) + b*C ≈ Array(dC)
+            end
         end
 
         @testset "left trsm" begin
@@ -892,6 +933,15 @@ end
                 h_C = Array(dC)
                 D = alpha*(A/B) + beta*C
                 @test D ≈ h_C
+            end
+
+            @testset "right trsm! (rectangular)" begin
+                R = rand(T, n, m)
+                dR = oneArray(R)
+                dC = oneArray(fill(T(NaN), n, m))
+                oneMKL.trsm!('R','U','N','N',alpha,zero(T),dB,dR,dC)
+                @test alpha*(R/B) ≈ Array(dC)
+                @test R == Array(dR)
             end
 
             @testset "right trsm" begin
