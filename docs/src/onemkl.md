@@ -54,6 +54,9 @@ return a sparse matrix, others a dense `oneArray`), `sum`/`mapreduce` (also alon
 `norm`/`opnorm`, `findnz`, `triu`/`tril`/`kron`, `iszero`, and scalar indexing under
 `GPUArrays.@allowscalar`. Matrices can be converted between the three formats, transposed and
 added on the device, and `adapt(oneArray, A)` of a `SparseMatrixCSC` yields a `oneSparseMatrixCSC`.
+`sparse(I, J, V, [m, n]; fmt=:csc)` builds a matrix in any of the three formats from row indices,
+column indices and values that are stored in `oneVector`s, and sums the values of duplicate entries
+like `SparseArrays.sparse`.
 
 ```julia
 dA = oneSparseMatrixCSR(sprand(Float32, 100, 100, 0.1))
@@ -62,6 +65,7 @@ dC = dA .+ 1f0                      # dense oneMatrix
 sum(dA; dims=1)                     # row vector
 dAt = oneSparseMatrixCSC(dA)        # format conversion, on the device
 dS = dA + transpose(dA)             # sparse addition
+dT = sparse(oneVector([1, 2, 2]), oneVector([1, 1, 1]), oneVector([1f0, 2f0, 3f0]); fmt=:csr)
 ```
 
 Any element type can be stored in these matrices, but the oneMKL operations (`*`, `mul!`, the
