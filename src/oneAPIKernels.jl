@@ -61,8 +61,8 @@ KI.functional(::oneAPIBackend) = oneAPI.functional()
 Adapt.adapt_storage(::oneAPIBackend, a::AbstractArray) = Adapt.adapt(oneArray, a)
 Adapt.adapt_storage(::oneAPIBackend, a::oneArray) = a
 
-# sparse arrays (oneMKL is only available on Linux)
-@static if Sys.islinux()
+# sparse arrays (oneMKL is only available on Linux and Windows)
+@static if Sys.islinux() || Sys.iswindows()
     import GPUArrays
     KI.get_backend(::oneAPI.oneMKL.oneAbstractSparseMatrix) = oneAPIBackend()
     # without this, `adapt_storage(::oneAPIBackend, ::AbstractArray)` would densify sparse arrays
@@ -236,8 +236,8 @@ end
 
 Adapt.adapt_storage(::KA.CPU, a::oneArray) = convert(Array, a)
 
-# sparse arrays (oneMKL is only available on Linux)
-@static if Sys.islinux()
+# sparse arrays (oneMKL is only available on Linux and Windows)
+@static if Sys.islinux() || Sys.iswindows()
     import SparseArrays
     Adapt.adapt_storage(::KA.CPU, a::oneAPI.oneMKL.oneAbstractSparseMatrix) = SparseArrays.SparseMatrixCSC(a)
 end

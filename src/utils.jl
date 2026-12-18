@@ -1,10 +1,13 @@
 
 function versioninfo(io::IO=stdout)
-    if Sys.islinux()
+    if Sys.islinux() || Sys.iswindows()
         println(io, "Binary dependencies:")
-        for jll in [oneL0.NEO_jll, oneL0.NEO_jll.libigc_jll, oneL0.NEO_jll.gmmlib_jll,
-                SPIRV_LLVM_Backend_jll, SPIRV_LLVM_Translator_jll, SPIRV_Tools_jll, oneAPI_Support_jll,
-            ]
+        jlls = Module[SPIRV_LLVM_Backend_jll, SPIRV_LLVM_Translator_jll, SPIRV_Tools_jll, oneAPI_Support_jll]
+        # on Windows, NEO is part of the Intel graphics driver rather than NEO_jll
+        if Sys.islinux()
+            pushfirst!(jlls, oneL0.NEO_jll, oneL0.NEO_jll.libigc_jll, oneL0.NEO_jll.gmmlib_jll)
+        end
+        for jll in jlls
             name = string(jll)
             print(io, "- $(name[1:end-4]): $(Base.pkgversion(jll))")
             if jll.host_platform !== nothing
@@ -13,7 +16,8 @@ function versioninfo(io::IO=stdout)
                     print(io, " (debug)")
                 end
             end
-            if jll === oneAPI_Support_jll
+            # oneMKL can only report its version where oneAPI_Support_jll has a build
+            if jll === oneAPI_Support_jll && oneAPI_Support_jll.is_available()
                 ver = oneAPI.oneMKL.version()
                 print(io, " (oneMKL v$ver)")
             end

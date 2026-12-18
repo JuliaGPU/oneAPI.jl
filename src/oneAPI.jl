@@ -63,7 +63,8 @@ include("compiler/execution.jl")
 include("compiler/exceptions.jl")
 include("compiler/reflection.jl")
 
-if Sys.islinux()
+# oneAPI_Support_jll only provides Linux and Windows binaries
+if Sys.islinux() || Sys.iswindows()
 # library interop
 include("../lib/support/Support.jl")
 include("../lib/sycl/SYCL.jl")
@@ -225,10 +226,8 @@ function __init__()
         POOL[] = oneL0.parse_env_bool("ONEAPI_MEMORY_POOL", true)
         BATCHING[] = oneL0.parse_env_bool("ONEAPI_COMMAND_BATCHING", true)
 
-        @static if Sys.iswindows()
-            @warn """oneAPI.jl support for native Windows is experimental and incomplete.
-                 For the time being, it is recommended to use WSL or Linux instead."""
-        else
+        # on Windows, NEO is part of the Intel graphics driver rather than NEO_jll
+        @static if !Sys.iswindows()
             if oneL0.NEO_jll.is_available()
                 # ensure that the OpenCL loader finds the ICD files from our artifacts
                 ENV["OCL_ICD_FILENAMES"] = oneL0.NEO_jll.libigdrcl
