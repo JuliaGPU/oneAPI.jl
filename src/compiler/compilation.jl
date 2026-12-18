@@ -38,6 +38,13 @@ mutable struct oneAPIResults
                           Tuple{ZeContext, ZeDevice, ZeKernel}[])
 end
 
+# The compiler runs in the world at the end of `__init__`, so that it keeps using the code
+# that was precompiled for it when packages loaded later invalidate some of that code.
+# Kernels are still compiled in the world of the launch. Defined for our own jobs only:
+# other packages can add compiler methods for their own parameter types.
+const initialization_world = GPUCompiler.FrozenWorld()
+GPUCompiler.compiler_world(@nospecialize(job::oneAPICompilerJob)) = initialization_world
+
 GPUCompiler.runtime_module(::oneAPICompilerJob) = oneAPI
 GPUCompiler.uses_exception_sites(::oneAPICompilerJob) = true
 
@@ -361,12 +368,19 @@ end
                    kernel_param_budget)
 end
 
+const CompiledResults = @NamedTuple{image::Vector{UInt8}, entry::String,
+                                    relocations::GPUCompiler.Relocations,
+                                    exception_sites::Vector{GPUCompiler.ExceptionSite},
+                                    param_spill::Union{Nothing,GPUCompiler.ParamSpillPlan}}
+
 # compile to SPIR-V; the session-portable results are cached through precompilation
 function compile_to_obj(@nospecialize(job::CompilerJob))
-    return GPUCompiler.compile(:obj, job) do asm, meta
-        (image = asm, entry = meta.entry.name, meta.relocations, meta.exception_sites,
-         meta.param_spill)
-    end
+    return GPUCompiler.invoke_compiler(job) do job
+        GPUCompiler.compile(:obj, job) do asm, meta
+            CompiledResults((asm, meta.entry.name, meta.relocations, meta.exception_sites,
+                             meta.param_spill))
+        end
+    end::CompiledResults
 end
 
 # Synchronous immediate command lists that upload relocation tables, so that linking never
