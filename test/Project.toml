@@ -34,4 +34,4 @@ oneAPI_Support_jll = "b049733a-a71d-5ed3-8eba-7d323ac00b36"
 oneAPI = {path = ".."}
 
 [compat]
-ParallelTestRunner = "2.8"
+ParallelTestRunner = "2.10"
