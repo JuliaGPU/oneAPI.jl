@@ -1538,6 +1538,25 @@ end
                 end
             end
 
+            @testset "broadcast with transposed and adjoint operands (#819)" begin
+                @testset "$SparseMatrix" for SparseMatrix in (oneSparseMatrixCSR, oneSparseMatrixCSC)
+                    A = SparseMatrixCSC{T, Int32}(sprand(T, 20, 10, 0.3))
+                    B = SparseMatrixCSC{T, Int32}(sprand(T, 10, 20, 0.3))
+                    dA, dB = SparseMatrix(A), SparseMatrix(B)
+                    α = rand(T)
+                    @testset "opa = $(nameof(opa))" for opa in (transpose, adjoint)
+                        C = α * opa(dA)
+                        @test C isa SparseMatrix{T, Int32}
+                        @test SparseMatrixCSC(C) ≈ α * opa(A)
+                        @test SparseMatrixCSC(opa(dA) * α) ≈ opa(A) * α
+                        @test SparseMatrixCSC(opa(dA) / α) ≈ opa(A) / α
+                        @test SparseMatrixCSC(conj.(opa(dA))) == conj.(opa(A))
+                        @test SparseMatrixCSC(opa(dA) .* dB) ≈ opa(A) .* B
+                        @test Array(opa(dA) .+ oneArray(Matrix(B))) ≈ opa(A) .+ Matrix(B)
+                    end
+                end
+            end
+
             @testset "lazy oneMKL handles" begin
                 A = SparseMatrixCSC{T, Int32}(sprand(T, 20, 10, 0.3))
                 x = oneArray(rand(T, 10))

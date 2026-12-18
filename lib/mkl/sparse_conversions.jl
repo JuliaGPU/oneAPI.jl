@@ -210,6 +210,15 @@ _materialize(A::oneAbstractSparseMatrix) = A
 _materialize(t::Transpose{<:Any, <:oneAbstractSparseMatrix}) = GPUArrays._sptranspose(parent(t))
 _materialize(t::Adjoint{<:Any, <:oneAbstractSparseMatrix}) = GPUArrays._spadjoint(parent(t))
 
+# Broadcasting over a transposed or adjoint sparse matrix would otherwise use the generic
+# implementation for wrapped arrays, which indexes the matrix element by element. Materialize
+# such operands, so that they use GPUArrays' sparse broadcast (which supports CSR and CSC),
+# also in the operations that LinearAlgebra implements by broadcasting, like `α * A'`.
+for X in (:oneSparseMatrixCSR, :oneSparseMatrixCSC)
+    @eval Broadcast.broadcastable(A::Union{Transpose{<:Any, <:$X}, Adjoint{<:Any, <:$X}}) =
+        _materialize(A)
+end
+
 for op in (:+, :-), X in (:oneSparseMatrixCSR, :oneSparseMatrixCSC)
     @eval begin
         Base.$op(A::$X, B::$X) = broadcast($op, A, B)
