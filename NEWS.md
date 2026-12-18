@@ -36,6 +36,9 @@ belong to.
 - The out-of-place `oneMKL.trsm!` gave wrong results when C was a view with a row stride,
   or, with a zero `beta`, when C was or overlapped B. It no longer uses oneMKL's out-of-place
   solve, which loses the device for `ComplexF32` on Windows.
+- Broadcasting over a transposed or adjoint `oneSparseMatrixCSR` or `oneSparseMatrixCSC`,
+  including operations that LinearAlgebra implements with a broadcast such as `α * A'` and
+  `A' / α`, indexed the matrix element by element. It now runs on the device.
 
 ## v2.11 (December 2026)
 
