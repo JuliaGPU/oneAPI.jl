@@ -986,8 +986,12 @@ end
     # register allocation fails for some sizes, and larger ones exceed the register file.
     # before libigc_jll 2.41.5+10, release builds of IGC left the former out of the binary
     # instead of failing the build, and debug builds aborted on both
-    # (intel/intel-graphics-compiler#497, #512 and #514).
-    for N in (1964, 1965, 1966, 1967, 1976)
+    # (intel/intel-graphics-compiler#497, #512 and #514). the LTS IGC (2.11) fails to build
+    # all of these sizes, so there they would only repeat the last one; on Aurora, the
+    # extra launches also made the LTS NEO fault on the GPU, reading past the end of its
+    # internal heap.
+    sizes = oneL0.LTS[] ? (1976,) : (1964, 1965, 1966, 1967, 1976)
+    for N in sizes
         t = ntuple(i -> UInt8(i % 7), N)
         out = oneArray(zeros(Int, 1))
         k = @oneapi launch=false large_arg_sum!(out, t)
