@@ -1555,7 +1555,7 @@ end
                     src = SparseMatrix(A)
                     dst = SparseMatrix(SparseMatrixCSC{T, Int32}(sprand(T, 20, 10, 0.1)))
                     matvec(dst, x) # create a handle
-                    shared = typeof(dst)(oneMKL._storage(dst)..., size(dst))
+                    shared = typeof(dst)(oneAPI.oneMKL._storage(dst)..., size(dst))
                     expected = SparseMatrixCSC(shared)
                     copyto!(dst, src)
                     @test dst isa SparseMatrix{T, Int32}
@@ -1684,6 +1684,51 @@ end
                     beta = rand(T)
                     @test alpha * A * x + beta * y ≈ collect(mul!(oneVector{T}(y), dA, dx, alpha, beta))
                     @test alpha * A * B + beta * C ≈ collect(mul!(oneMatrix{T}(C), dA, dB, alpha, beta))
+                end
+            end
+
+            @testset "sparse * sparse (#825)" begin
+                ops = (identity, transpose, adjoint)
+                @testset "$MA * $MB" for MA in csr_csc_matrices, MB in csr_csc_matrices
+                    for Ti in (Int32, Int64)
+                        @testset "$(nameof(opa)), $(nameof(opb))" for opa in ops, opb in ops
+                            A = SparseMatrixCSC{T, Ti}(opa === identity ? sprand(T, 15, 10, 0.3) : sprand(T, 10, 15, 0.3))
+                            B = SparseMatrixCSC{T, Ti}(opb === identity ? sprand(T, 10, 12, 0.3) : sprand(T, 12, 10, 0.3))
+                            C = opa(MA(A)) * opb(MB(B))
+                            @test C isa MA{T, Ti}
+                            @test SparseMatrixCSC(C) ≈ opa(A) * opb(B)
+                            # the indices within each row (CSR) or column (CSC) are sorted
+                            ptr, idx = Array.(oneAPI.oneMKL._storage(C)[1:2])
+                            @test all(j -> issorted(view(idx, ptr[j]:(ptr[j + 1] - 1))), 1:(length(ptr) - 1))
+                        end
+                    end
+
+                    A = SparseMatrixCSC{T, Int32}(sprand(T, 15, 10, 0.3))
+                    @test_throws DimensionMismatch MA(A) * MB(A)
+                    # the product is usable in further oneMKL operations
+                    C = MA(A) * MB(SparseMatrixCSC{T, Int32}(sprand(T, 10, 12, 0.3)))
+                    x = rand(T, 12)
+                    @test Array(C * oneArray(x)) ≈ SparseMatrixCSC(C) * x
+                    # and as an operand of another product
+                    D = SparseMatrixCSC{T, Int32}(sprand(T, 12, 8, 0.3))
+                    @test SparseMatrixCSC(C * MB(D)) ≈ SparseMatrixCSC(C) * D
+                end
+
+                @testset "empty products" begin
+                    @testset "$SparseMatrix" for SparseMatrix in csr_csc_matrices
+                        A = SparseMatrixCSC{T, Int32}(sprand(T, 15, 10, 0.3))
+                        Z = spzeros(T, Int32, 10, 12)
+                        C = SparseMatrix(A) * SparseMatrix(Z)
+                        @test size(C) == (15, 12) && nnz(C) == 0
+                        @test all(isone, Array(oneAPI.oneMKL._storage(C)[1]))
+                        # nonzero operands whose product has no entries
+                        D1 = SparseMatrixCSC{T, Int32}(sparse([1], [1], T[1], 3, 3))
+                        D2 = SparseMatrixCSC{T, Int32}(sparse([2], [2], T[1], 3, 3))
+                        C = SparseMatrix(D1) * SparseMatrix(D2)
+                        @test nnz(C) == 0
+                        @test all(isone, Array(oneAPI.oneMKL._storage(C)[1]))
+                        @test SparseMatrixCSC(C) == D1 * D2
+                    end
                 end
             end
 

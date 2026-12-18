@@ -349,6 +349,78 @@ for (fname, elty) in ((:onemklSsparse_gemm, :Float32),
     end
 end
 
+"""
+    sparse_matmat(A::oneSparseMatrixCSR, B::oneSparseMatrixCSR)
+
+Compute the sparse product `A * B` with oneMKL, returning a new `oneSparseMatrixCSR`. Like the
+other sparse operations, this requires the column indices of `B` to be sorted within each row;
+those of the result are.
+"""
+function sparse_matmat(
+        A::oneSparseMatrixCSR{T, Ti}, B::oneSparseMatrixCSR{T, Ti}
+    ) where {T <: onemklSparseFloat, Ti <: onemklSparseInt}
+    m, k = size(A)
+    l, n = size(B)
+    k == l || throw(DimensionMismatch("A has $k columns, but B has $l rows"))
+    (_mkl_empty(A) || _mkl_empty(B)) && return similar(A, T, m, n)
+
+    queue = global_queue(context(A.nzVal), device(A.nzVal))
+    hA, hB = sparse_matrix_handle(A), sparse_matrix_handle(B)
+
+    # the row pointers of C are computed first, its column indices and values are only
+    # allocated once the number of entries is known
+    C = oneSparseMatrixCSR{T, Ti}(oneVector{Ti}(undef, m + 1), oneVector{Ti}(undef, 0), oneVector{T}(undef, 0), (m, n))
+    handle_ref = Ref{matrix_handle_t}()
+    onemklXsparse_init_matrix_handle(handle_ref)
+    hC = C.handle = handle_ref[]
+    _set_matrix_data!(C, hC)
+
+    descr_ref = Ref{matmat_descr_t}()
+    onemklXsparse_init_matmat_descr(descr_ref)
+    # oneMKL accesses the storage of A, B and C through their handles
+    GC.@preserve A B C try
+        onemklXsparse_set_matmat_data(
+            descr_ref[], ONEMKL_MATRIX_VIEW_GENERAL, 'N',
+            ONEMKL_MATRIX_VIEW_GENERAL, 'N', ONEMKL_MATRIX_VIEW_GENERAL
+        )
+        matmat(req, out, buffer = oneL0.ZE_NULL) =
+            onemklXsparse_matmat(sycl_queue(queue), hA, hB, hC, req, descr_ref[], out, buffer)
+
+        # buffer sizes and the number of entries are written to host-accessible memory
+        out = oneArray{Int64, 1, oneL0.HostBuffer}(undef, 1)
+        matmat(ONEMKL_MATMAT_REQUEST_GET_WORK_ESTIMATION_BUF_SIZE, out)
+        estimation_buffer = oneVector{UInt8}(undef, out[])
+        matmat(ONEMKL_MATMAT_REQUEST_WORK_ESTIMATION, out, estimation_buffer)
+        matmat(ONEMKL_MATMAT_REQUEST_GET_COMPUTE_BUF_SIZE, out)
+        compute_buffer = oneVector{UInt8}(undef, out[])
+        matmat(ONEMKL_MATMAT_REQUEST_COMPUTE, out, compute_buffer)
+        matmat(ONEMKL_MATMAT_REQUEST_GET_NNZ, out)
+        nnzC = out[]
+
+        if nnzC == 0
+            # without entries C can't keep the handle (see `_mkl_empty`)
+            C.handle = nothing
+            onemklXsparse_release_matrix_handle(sycl_queue(queue), Ref(hC))
+            fill!(C.rowPtr, one(Ti))
+        else
+            C.colVal = oneVector{Ti}(undef, nnzC)
+            C.nzVal = oneVector{T}(undef, nnzC)
+            C.nnz = nnzC
+            _set_matrix_data!(C, hC)
+            matmat(ONEMKL_MATMAT_REQUEST_FINALIZE, C_NULL)
+            # matmat doesn't guarantee sorted column indices
+            onemklXsparse_sort_matrix(sycl_queue(queue), hC) == 0 ||
+                error("oneMKL failed to sort the product of two sparse matrices")
+        end
+        # the work buffers are needed until here, so free them only now
+        unsafe_free!(estimation_buffer)
+        unsafe_free!(compute_buffer)
+    finally
+        onemklXsparse_release_matmat_descr(descr_ref)
+    end
+    return C
+end
+
 function sparse_optimize_gemm!(trans::Char, A::oneSparseMatrixCSR)
     _mkl_empty(A) && return A
     queue = global_queue(context(A.nzVal), device(A.nzVal))

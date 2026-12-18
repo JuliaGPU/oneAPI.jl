@@ -77,3 +77,34 @@ end
 function LinearAlgebra.generic_trimatdiv!(C::oneMatrix{T}, uploc, isunitc, tfun::Function, A::oneSparseMatrixCSR{T}, B::oneMatrix{T}) where {T <: BlasFloat}
     return sparse_trsm!(uploc, tfun === identity ? 'N' : tfun === transpose ? 'T' : 'C', 'N', isunitc, one(T), A, B, C)
 end
+
+
+## sparse * sparse
+
+# oneMKL multiplies CSR matrices. A CSC matrix is the CSR representation of its transpose, so
+# the product of two CSC matrices follows from (A * B)ᵀ = Bᵀ * Aᵀ. Transposed and adjoint
+# operands are materialized first, and mixed formats are converted to the left operand's.
+_csr_transpose(A::oneSparseMatrixCSC{T, Ti}) where {T, Ti} =
+    oneSparseMatrixCSR{T, Ti}(A.colPtr, A.rowVal, A.nzVal, reverse(size(A)))
+_csc_transpose(A::oneSparseMatrixCSR{T, Ti}) where {T, Ti} =
+    oneSparseMatrixCSC{T, Ti}(A.rowPtr, A.colVal, A.nzVal, reverse(size(A)))
+
+_sparse_matmul(A::oneSparseMatrixCSR, B::oneSparseMatrixCSR) = sparse_matmat(A, B)
+_sparse_matmul(A::oneSparseMatrixCSC, B::oneSparseMatrixCSC) =
+    _csc_transpose(sparse_matmat(_csr_transpose(B), _csr_transpose(A)))
+_sparse_matmul(A::oneSparseMatrixCSR, B::oneSparseMatrixCSC) = _sparse_matmul(A, oneSparseMatrixCSR(B))
+_sparse_matmul(A::oneSparseMatrixCSC, B::oneSparseMatrixCSR) = _sparse_matmul(A, oneSparseMatrixCSC(B))
+
+const _oneSparseMatMulOperand{T, Ti} = Union{
+    oneSparseMatrixCSR{T, Ti}, oneSparseMatrixCSC{T, Ti},
+    Transpose{T, <:Union{oneSparseMatrixCSR{T, Ti}, oneSparseMatrixCSC{T, Ti}}},
+    Adjoint{T, <:Union{oneSparseMatrixCSR{T, Ti}, oneSparseMatrixCSC{T, Ti}}},
+}
+
+function Base.:(*)(
+        A::_oneSparseMatMulOperand{T, Ti}, B::_oneSparseMatMulOperand{T, Ti}
+    ) where {T <: onemklSparseFloat, Ti <: onemklSparseInt}
+    size(A, 2) == size(B, 1) ||
+        throw(DimensionMismatch("A has $(size(A, 2)) columns, but B has $(size(B, 1)) rows"))
+    return _sparse_matmul(_materialize(A), _materialize(B))
+end
