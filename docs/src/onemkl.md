@@ -44,6 +44,10 @@ x = oneArray(rand(Float32, 100))
 
 # Sparse matrix-vector multiplication
 y = dA * x
+
+# Product of two CSR or CSC matrices with the same element and index types,
+# returning a sparse matrix in the format of the left operand
+dB = dA' * dA
 ```
 
 Three storage formats are available: `oneSparseMatrixCSR`, `oneSparseMatrixCSC` and
