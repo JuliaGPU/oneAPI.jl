@@ -7,10 +7,11 @@
 **Symptom**: `oneAPI.devices()` returns an empty list.
 
 **Solution**:
-1. Ensure you are running on Linux (recommended) or WSL2.
-2. Check if the Intel Compute Runtime is installed and accessible.
-3. Verify your user has permissions to access the GPU render device (usually `render` group).
-4. Run `oneAPI.versioninfo()` to see detailed diagnostic information.
+1. Check if the Intel Compute Runtime is installed and accessible. On Windows and under
+   WSL2, this means a recent Intel graphics driver on Windows.
+2. On Linux, verify your user has permissions to access the GPU render device (usually the
+   `render` group).
+3. Run `oneAPI.versioninfo()` to see detailed diagnostic information.
 
 ### "Double type is not supported"
 

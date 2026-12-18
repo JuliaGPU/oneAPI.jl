@@ -2,7 +2,7 @@
 
 *Julia support for the oneAPI programming toolkit.*
 
-oneAPI.jl provides support for working with the [oneAPI unified programming model](https://software.intel.com/en-us/oneapi). The package is currently verified to work with the implementation provided by the [Intel Compute Runtime](https://github.com/intel/compute-runtime), primarily on Linux.
+oneAPI.jl provides support for working with the [oneAPI unified programming model](https://software.intel.com/en-us/oneapi). The package is currently verified to work with the implementation provided by the [Intel Compute Runtime](https://github.com/intel/compute-runtime), on Linux and Windows.
 
 ## Writing Portable Code
 
@@ -23,12 +23,12 @@ Direct use of `oneAPI`-specific macros (like `@oneapi`) and types (like `oneArra
   Intel GPUs unmodified.
 - **Level Zero Integration**: Low-level access to the Level Zero API via the `oneL0` submodule.
 - **oneMKL Support**: Integration with Intel oneMKL for BLAS, LAPACK, sparse and FFT operations.
-- **SYCL Integration**: Interoperability with SYCL (on Linux).
+- **SYCL Integration**: Interoperability with SYCL.
 
 ## Requirements
 
 - **Julia**: 1.10 or higher
-- **OS**: Linux. Windows is experimental, via WSL2.
-- **Hardware**: Intel Gen9 graphics or newer. Intel Arc GPUs (A580, A750, A770, etc) require
-  Linux 6.2 or newer.
+- **OS**: Linux, or x86-64 Windows (natively, or under WSL2); see [Installation](installation.md).
+- **Hardware**: Intel Gen9 graphics or newer. On Linux, Intel Arc GPUs (A580, A750, A770,
+  etc) require Linux 6.2 or newer.
 
