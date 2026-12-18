@@ -27,6 +27,9 @@ belong to.
 - On native Windows, oneAPI.jl warns when the Intel graphics driver is older than the oldest
   one it is tested with (32.0.101.9261), because kernels may fail to compile with older
   drivers.
+- `sparse(I, J, V, [m, n]; fmt=:csc)` builds a `oneSparseMatrixCSC`, `oneSparseMatrixCSR`
+  or `oneSparseMatrixCOO` on the device from index and value vectors stored in `oneVector`s,
+  combining duplicate entries like `SparseArrays.sparse`.
 
 *Bug fixes*:
 

@@ -1437,6 +1437,50 @@ end
             end
         end
 
+        @testset "triplet constructor" begin
+            formats = ((:csc, oneSparseMatrixCSC), (:csr, oneSparseMatrixCSR), (:coo, oneSparseMatrixCOO))
+            for S in (Int32, Int64)
+                # unsorted, with duplicate entries
+                I = S[3, 1, 4, 1, 5, 2, 6, 5, 3, 5, 6, 1]
+                J = S[2, 7, 1, 7, 2, 8, 1, 2, 3, 7, 8, 1]
+                V = rand(T, length(I))
+                A = sparse(I, J, V, 6, 9)
+                dI, dJ, dV = oneVector(I), oneVector(J), oneVector(V)
+
+                @testset "fmt = $fmt" for (fmt, Mat) in formats
+                    B = sparse(dI, dJ, dV, 6, 9; fmt)
+                    @test B isa Mat{T, S}
+                    @test nnz(B) == nnz(A)
+                    @test SparseMatrixCSC(B) ≈ A
+                end
+                @test sparse(dI, dJ, dV) isa oneSparseMatrixCSC{T, S}
+                @test SparseMatrixCSC(sparse(dI, dJ, dV)) ≈ sparse(I, J, V)
+                @test SparseMatrixCSC(sparse(dI, dJ, dV; combine = *)) ≈ sparse(I, J, V, 6, 8, *)
+
+                # COO matrices are kept in row-major order
+                C = sparse(dI, dJ, dV, 6, 9; fmt = :coo)
+                @test issorted(collect(zip(Array(C.rowInd), Array(C.colInd))))
+
+                @testset "empty, fmt = $fmt" for (fmt, Mat) in formats
+                    E = sparse(oneVector(S[]), oneVector(S[]), oneVector(T[]); fmt)
+                    @test E isa Mat{T, S}
+                    @test size(E) == (0, 0)
+                    @test size(sparse(oneVector(S[]), oneVector(S[]), oneVector(T[]), 3, 4; fmt)) == (3, 4)
+                end
+            end
+
+            # mixed index types are promoted
+            I, J, V = Int32[1, 2], Int64[2, 1], T[1, 2]
+            @test sparse(oneVector(I), oneVector(J), oneVector(V)) isa oneSparseMatrixCSC{T, Int64}
+
+            dI, dJ, dV = oneVector([1, 2]), oneVector([2, 3]), oneVector(T[1, 2])
+            @test_throws ArgumentError sparse(dI, dJ, dV; fmt = :bsr)
+            @test_throws ArgumentError sparse(dI, dJ, oneVector(T[1]))
+            @test_throws ArgumentError sparse(dI, dJ, dV, 1, 3)
+            @test_throws ArgumentError sparse(dI, dJ, dV, 2, 2)
+            @test_throws ArgumentError sparse(oneVector(Int[]), oneVector(Int[]), oneVector(T[]), -1, 2)
+        end
+
 
             sparse_matrices = (oneSparseMatrixCSR, oneSparseMatrixCSC, oneSparseMatrixCOO)
 

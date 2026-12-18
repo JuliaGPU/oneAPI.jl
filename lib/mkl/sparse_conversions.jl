@@ -1,4 +1,5 @@
-# conversions between sparse formats, transposition, and sparse addition
+# construction from triplets, conversions between sparse formats, transposition, and sparse
+# addition
 #
 # Everything here is built from generic GPUArrays operations (broadcast, sortperm, gather), so
 # it runs on the device for any element type and does not involve oneMKL. Sorting uses plain
@@ -81,6 +82,84 @@ end
 function oneSparseMatrixCSC(A::oneSparseMatrixCOO{Tv, Ti}) where {Tv, Ti}
     m, n = size(A)
     return oneSparseMatrixCSC{Tv, Ti}(_compress(A.colInd, A.rowInd, A.nzVal, n, m)..., (m, n))
+end
+
+
+## construction from triplets
+
+# fold the run of entries that share the sort key at position `lo`
+# (converting after every step, like SparseArrays)
+function _combine_run(key, vals::AbstractVector{Tv}, lo, combine) where {Tv}
+    acc = @inbounds vals[lo]
+    k = lo + 1
+    @inbounds while k <= length(key) && key[k] == key[lo]
+        acc = convert(Tv, combine(acc, vals[k]))
+        k += 1
+    end
+    return acc
+end
+
+_starts_run(key, i) = i == 1 || @inbounds key[i] != key[i - 1]
+
+function _check_indices(I::oneVector, len::Integer, name)
+    isempty(I) && return
+    lo, hi = extrema(I)
+    (lo >= 1 && hi <= len) ||
+        throw(ArgumentError("all $name indices must be in 1:$len, got indices in $lo:$hi"))
+    return
+end
+
+"""
+    sparse(I::oneVector, J::oneVector, V::oneVector, [m, n]; fmt=:csc, combine)
+
+Construct an `m`×`n` sparse matrix `S` on the device such that `S[I[k], J[k]] = V[k]`, in
+the format selected by `fmt`: `:csc`, `:csr` or `:coo`. As with `SparseArrays.sparse`,
+`m` and `n` default to `maximum(I)` and `maximum(J)` (0 for empty vectors), and the values
+of entries with the same indices are combined with the binary function `combine`, which
+defaults to `+` (`|` for `Bool` values).
+"""
+function SparseArrays.sparse(
+        I::oneVector{<:Integer}, J::oneVector{<:Integer}, V::oneVector,
+        m::Integer = isempty(I) ? 0 : Int(maximum(I)),
+        n::Integer = isempty(J) ? 0 : Int(maximum(J));
+        fmt::Symbol = :csc, combine = eltype(V) === Bool ? (|) : (+)
+    )
+    fmt in (:csc, :csr, :coo) ||
+        throw(ArgumentError("format :$fmt not available, use :csc, :csr or :coo"))
+    length(I) == length(J) == length(V) ||
+        throw(ArgumentError("I, J and V must have the same length"))
+    m, n = Int(m), Int(n)
+    (m >= 0 && n >= 0) || throw(ArgumentError("dimensions must be nonnegative, got ($m, $n)"))
+    # entries are sorted by a linear index, which must not overflow
+    widemul(m, n) <= typemax(Int) ||
+        throw(ArgumentError("dimensions ($m, $n) have more than typemax(Int) elements"))
+    _check_indices(I, m, "row")
+    _check_indices(J, n, "column")
+    Tv = eltype(V)
+    Ti = promote_type(eltype(I), eltype(J))
+    rows, cols, vals = _convert_vector(Ti, I), _convert_vector(Ti, J), V
+
+    # sort the entries in row-major order, as the conversions from COO do, and combine the
+    # values of entries with the same indices
+    if !isempty(vals)
+        key = (Int.(rows) .- 1) .* n .+ Int.(cols)
+        perm = sortperm(key)
+        key = key[perm]
+        vals = vals[perm]
+        positions = oneVector{Int}(1:length(key))
+        starts = positions[_starts_run.(Ref(key), positions)]
+        if length(starts) != length(key)
+            vals = _combine_run.(Ref(key), Ref(vals), starts, combine)
+        end
+        perm = perm[starts]
+        rows = rows[perm]
+        cols = cols[perm]
+    end
+    coo = oneSparseMatrixCOO{Tv, Ti}(rows, cols, vals, (m, n))
+
+    fmt === :coo && return coo
+    fmt === :csr && return oneSparseMatrixCSR(coo)
+    return oneSparseMatrixCSC(coo)
 end
 
 
