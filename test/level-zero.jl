@@ -45,6 +45,12 @@ extension_properties(drv)
     @test extension_properties(drv) === extension_properties(drv)
     @test extension_properties(drv) == oneL0._extension_properties(drv)
 
+    # Windows drivers older than the oldest tested one are reported at initialization
+    @test oneAPI.windows_driver_outdated(v"1.3.33511")
+    @test !oneAPI.windows_driver_outdated(v"1.3.40674")
+    # only the build field of the reported driver version is compared
+    @test oneAPI.windows_driver_outdated(v"1.4.33511")
+
 end
 
 drv = first(drivers())

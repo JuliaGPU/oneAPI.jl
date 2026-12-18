@@ -20,6 +20,9 @@ belong to.
   `oneAPI.sub_group_f16_f16_matrix_mad_k16`, a sub-group matrix multiply-accumulate of
   `Float16` inputs into `Float32`, where `oneAPI.subgroup_matrix_shapes` reports it as
   supported.
+- On native Windows, oneAPI.jl warns when the Intel graphics driver is older than the oldest
+  one it is tested with (32.0.101.9261), because kernels may fail to compile with older
+  drivers.
 
 ## v2.11 (December 2026)
 
