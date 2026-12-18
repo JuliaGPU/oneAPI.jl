@@ -251,22 +251,15 @@ int onemklDftGetValueConfigValue(onemklDftDescriptor_t desc, onemklDftConfigPara
     try { config_value cv; ONEMKL_DFT_DISPATCH_CFG(desc->ptr, d->get_value(to_param(param), &cv)); *value = from_cvalue(cv); return 0; } catch (...) { return -1; }
 }
 
-// Helper macro to dispatch compute operations
-#define ONEMKL_DFT_DISPATCH(desc_expr, CALL) \
+// oneMKL only instantiates (and exports) the compute functions for element types that
+// match the descriptor's precision and domain, so each call site names the one descriptor
+// type its element types imply. Instantiating a call for every descriptor type references
+// functions that don't exist, which only links where shared libraries may have undefined
+// symbols.
+#define ONEMKL_DFT_CALL(PREC, DOM, desc_expr, CALL) \
     do { \
-        if (desc->prec == precision::SINGLE && desc->dom == domain::REAL) { \
-            auto *d = static_cast< descriptor<precision::SINGLE, domain::REAL>* >(desc_expr); \
-            CALL; \
-        } else if (desc->prec == precision::SINGLE && desc->dom == domain::COMPLEX) { \
-            auto *d = static_cast< descriptor<precision::SINGLE, domain::COMPLEX>* >(desc_expr); \
-            CALL; \
-        } else if (desc->prec == precision::DOUBLE && desc->dom == domain::REAL) { \
-            auto *d = static_cast< descriptor<precision::DOUBLE, domain::REAL>* >(desc_expr); \
-            CALL; \
-        } else { \
-            auto *d = static_cast< descriptor<precision::DOUBLE, domain::COMPLEX>* >(desc_expr); \
-            CALL; \
-        } \
+        auto *d = static_cast< descriptor<precision::PREC, domain::DOM>* >(desc_expr); \
+        CALL; \
     } while (0)
 
 // Pointer (USM) dispatch with proper element typing rather than using void* directly.
@@ -278,18 +271,18 @@ int onemklDftComputeForward(onemklDftDescriptor_t desc, void *inout) {
         if (desc->dom == domain::REAL) {
             if (desc->prec == precision::SINGLE) {
                 auto *p = static_cast<float*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, p).wait());
+                ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_forward(*d, p).wait());
             } else {
                 auto *p = static_cast<double*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, p).wait());
+                ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_forward(*d, p).wait());
             }
         } else { // COMPLEX
             if (desc->prec == precision::SINGLE) {
                 auto *p = static_cast<std::complex<float>*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, p).wait());
+                ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_forward(*d, p).wait());
             } else {
                 auto *p = static_cast<std::complex<double>*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, p).wait());
+                ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_forward(*d, p).wait());
             }
         }
         return 0;
@@ -304,21 +297,21 @@ int onemklDftComputeForwardOutOfPlace(onemklDftDescriptor_t desc, void *in, void
                 // Real-domain forward transform: real input -> complex output
                 auto *pi = static_cast<float*>(in);
                 auto *po = static_cast<std::complex<float>*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_forward(*d, pi, po).wait());
             } else {
                 auto *pi = static_cast<double*>(in);
                 auto *po = static_cast<std::complex<double>*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_forward(*d, pi, po).wait());
             }
         } else { // COMPLEX
             if (desc->prec == precision::SINGLE) {
                 auto *pi = static_cast<std::complex<float>*>(in);
                 auto *po = static_cast<std::complex<float>*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_forward(*d, pi, po).wait());
             } else {
                 auto *pi = static_cast<std::complex<double>*>(in);
                 auto *po = static_cast<std::complex<double>*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_forward(*d, pi, po).wait());
             }
         }
         return 0;
@@ -331,18 +324,18 @@ int onemklDftComputeBackward(onemklDftDescriptor_t desc, void *inout) {
         if (desc->dom == domain::REAL) {
             if (desc->prec == precision::SINGLE) {
                 auto *p = static_cast<float*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, p).wait());
+                ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_backward(*d, p).wait());
             } else {
                 auto *p = static_cast<double*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, p).wait());
+                ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_backward(*d, p).wait());
             }
         } else { // COMPLEX
             if (desc->prec == precision::SINGLE) {
                 auto *p = static_cast<std::complex<float>*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, p).wait());
+                ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_backward(*d, p).wait());
             } else {
                 auto *p = static_cast<std::complex<double>*>(inout);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, p).wait());
+                ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_backward(*d, p).wait());
             }
         }
         return 0;
@@ -357,21 +350,21 @@ int onemklDftComputeBackwardOutOfPlace(onemklDftDescriptor_t desc, void *in, voi
                 // Real-domain backward transform: complex input -> real output
                 auto *pi = static_cast<std::complex<float>*>(in);
                 auto *po = static_cast<float*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_backward(*d, pi, po).wait());
             } else {
                 auto *pi = static_cast<std::complex<double>*>(in);
                 auto *po = static_cast<double*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_backward(*d, pi, po).wait());
             }
         } else { // COMPLEX
             if (desc->prec == precision::SINGLE) {
                 auto *pi = static_cast<std::complex<float>*>(in);
                 auto *po = static_cast<std::complex<float>*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_backward(*d, pi, po).wait());
             } else {
                 auto *pi = static_cast<std::complex<double>*>(in);
                 auto *po = static_cast<std::complex<double>*>(out);
-                ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, pi, po).wait());
+                ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_backward(*d, pi, po).wait());
             }
         }
         return 0;
@@ -395,11 +388,11 @@ static int64_t get_element_count(onemklDftDescriptor_t desc) {
 int onemklDftComputeForwardBuffer(onemklDftDescriptor_t desc, void *inout) {
     if (!desc || !inout) return -2; if (!desc->ptr) return -3; int64_t n = get_element_count(desc); if (n <= 0) return -3; try {
         if (desc->dom == domain::REAL) {
-            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((float*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, buf)); }
-            else { auto buf = make_buffer((double*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, buf)); }
+            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((float*)inout, n); ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_forward(*d, buf)); }
+            else { auto buf = make_buffer((double*)inout, n); ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_forward(*d, buf)); }
         } else { // COMPLEX
-            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((std::complex<float>*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, buf)); }
-            else { auto buf = make_buffer((std::complex<double>*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, buf)); }
+            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((std::complex<float>*)inout, n); ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_forward(*d, buf)); }
+            else { auto buf = make_buffer((std::complex<double>*)inout, n); ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_forward(*d, buf)); }
         }
         return 0; } catch (...) { return -1; }
 }
@@ -407,11 +400,11 @@ int onemklDftComputeForwardBuffer(onemklDftDescriptor_t desc, void *inout) {
 int onemklDftComputeForwardOutOfPlaceBuffer(onemklDftDescriptor_t desc, void *in, void *out) {
     if (!desc || !in || !out) return -2; if (!desc->ptr) return -3; int64_t n = get_element_count(desc); if (n <= 0) return -3; try {
         if (desc->dom == domain::REAL) {
-            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((float*)in, n); /* complex output size may differ; assume caller sized */ auto bufo = make_buffer((std::complex<float>*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, bufi, bufo)); }
-            else { auto bufi = make_buffer((double*)in, n); auto bufo = make_buffer((std::complex<double>*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, bufi, bufo)); }
+            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((float*)in, n); /* complex output size may differ; assume caller sized */ auto bufo = make_buffer((std::complex<float>*)out, n); ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_forward(*d, bufi, bufo)); }
+            else { auto bufi = make_buffer((double*)in, n); auto bufo = make_buffer((std::complex<double>*)out, n); ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_forward(*d, bufi, bufo)); }
         } else {
-            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((std::complex<float>*)in, n); auto bufo = make_buffer((std::complex<float>*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, bufi, bufo)); }
-            else { auto bufi = make_buffer((std::complex<double>*)in, n); auto bufo = make_buffer((std::complex<double>*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_forward(*d, bufi, bufo)); }
+            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((std::complex<float>*)in, n); auto bufo = make_buffer((std::complex<float>*)out, n); ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_forward(*d, bufi, bufo)); }
+            else { auto bufi = make_buffer((std::complex<double>*)in, n); auto bufo = make_buffer((std::complex<double>*)out, n); ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_forward(*d, bufi, bufo)); }
         }
         return 0; } catch (...) { return -1; }
 }
@@ -419,11 +412,11 @@ int onemklDftComputeForwardOutOfPlaceBuffer(onemklDftDescriptor_t desc, void *in
 int onemklDftComputeBackwardBuffer(onemklDftDescriptor_t desc, void *inout) {
     if (!desc || !inout) return -2; if (!desc->ptr) return -3; int64_t n = get_element_count(desc); if (n <= 0) return -3; try {
         if (desc->dom == domain::REAL) {
-            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((float*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, buf)); }
-            else { auto buf = make_buffer((double*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, buf)); }
+            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((float*)inout, n); ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_backward(*d, buf)); }
+            else { auto buf = make_buffer((double*)inout, n); ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_backward(*d, buf)); }
         } else {
-            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((std::complex<float>*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, buf)); }
-            else { auto buf = make_buffer((std::complex<double>*)inout, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, buf)); }
+            if (desc->prec == precision::SINGLE) { auto buf = make_buffer((std::complex<float>*)inout, n); ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_backward(*d, buf)); }
+            else { auto buf = make_buffer((std::complex<double>*)inout, n); ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_backward(*d, buf)); }
         }
         return 0; } catch (...) { return -1; }
 }
@@ -431,16 +424,16 @@ int onemklDftComputeBackwardBuffer(onemklDftDescriptor_t desc, void *inout) {
 int onemklDftComputeBackwardOutOfPlaceBuffer(onemklDftDescriptor_t desc, void *in, void *out) {
     if (!desc || !in || !out) return -2; if (!desc->ptr) return -3; int64_t n = get_element_count(desc); if (n <= 0) return -3; try {
         if (desc->dom == domain::REAL) {
-            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((std::complex<float>*)in, n); auto bufo = make_buffer((float*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, bufi, bufo)); }
-            else { auto bufi = make_buffer((std::complex<double>*)in, n); auto bufo = make_buffer((double*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, bufi, bufo)); }
+            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((std::complex<float>*)in, n); auto bufo = make_buffer((float*)out, n); ONEMKL_DFT_CALL(SINGLE, REAL, desc->ptr, compute_backward(*d, bufi, bufo)); }
+            else { auto bufi = make_buffer((std::complex<double>*)in, n); auto bufo = make_buffer((double*)out, n); ONEMKL_DFT_CALL(DOUBLE, REAL, desc->ptr, compute_backward(*d, bufi, bufo)); }
         } else {
-            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((std::complex<float>*)in, n); auto bufo = make_buffer((std::complex<float>*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, bufi, bufo)); }
-            else { auto bufi = make_buffer((std::complex<double>*)in, n); auto bufo = make_buffer((std::complex<double>*)out, n); ONEMKL_DFT_DISPATCH(desc->ptr, compute_backward(*d, bufi, bufo)); }
+            if (desc->prec == precision::SINGLE) { auto bufi = make_buffer((std::complex<float>*)in, n); auto bufo = make_buffer((std::complex<float>*)out, n); ONEMKL_DFT_CALL(SINGLE, COMPLEX, desc->ptr, compute_backward(*d, bufi, bufo)); }
+            else { auto bufi = make_buffer((std::complex<double>*)in, n); auto bufo = make_buffer((std::complex<double>*)out, n); ONEMKL_DFT_CALL(DOUBLE, COMPLEX, desc->ptr, compute_backward(*d, bufi, bufo)); }
         }
         return 0; } catch (...) { return -1; }
 }
 
-#undef ONEMKL_DFT_DISPATCH
+#undef ONEMKL_DFT_CALL
 #undef ONEMKL_DFT_DISPATCH_CFG
 
 // Introspection helper: capture integral values of config_param enums that we
