@@ -176,6 +176,38 @@ function prevent_extension_deadlock()
     return
 end
 
+# The oldest Windows driver oneAPI.jl is tested with is Intel's 32.0.101.9261, which Level
+# Zero reports as version 1.3.40674. Older drivers ship an IGC that, among other bugs, can't
+# link SPIR-V's OpIAddCarry and OpISubBorrow, failing the compilation of e.g. reductions
+# (32.0.101.6881, or 1.3.33511, is affected).
+const MIN_WINDOWS_DRIVER_BUILD = 40674
+windows_driver_outdated(version::VersionNumber) = version.patch < MIN_WINDOWS_DRIVER_BUILD
+
+# advisory, so a driver that fails to answer must not keep oneAPI.jl from loading
+function warn_if_windows_driver_outdated()
+    drvs = try
+        drivers()
+    catch err
+        err isa oneL0.ZeError || rethrow()
+        @debug "Could not list the Level Zero drivers to check their version" exception=err
+        return
+    end
+    for drv in drvs
+        version = try
+            oneL0.properties(drv).driverVersion
+        catch err
+            err isa oneL0.ZeError || rethrow()
+            @debug "Could not query the version of a Level Zero driver" exception=err
+            continue
+        end
+        if windows_driver_outdated(version)
+            @warn """An Intel graphics driver reports Level Zero build $(version.patch), older than that of the oldest driver oneAPI.jl is tested with (32.0.101.9261, build $MIN_WINDOWS_DRIVER_BUILD). Kernels may fail to compile.
+                     Please update the driver: https://www.intel.com/content/www/us/en/download/785597/intel-arc-graphics-windows.html"""
+            return
+        end
+    end
+end
+
 function __init__()
     precompiling = ccall(:jl_generating_output, Cint, ()) != 0
     if precompiling
@@ -211,6 +243,8 @@ function __init__()
         # XXX: work around an issue with SYCL/Level Zero interoperability
         #      (see JuliaGPU/oneAPI.jl#417)
         ENV["SYCL_PI_LEVEL_ZERO_BATCH_SIZE"] = "1"
+
+        Sys.iswindows() && warn_if_windows_driver_outdated()
 
         # last, so that the compiler runs with everything loaded so far
         GPUCompiler.freeze!(initialization_world)
