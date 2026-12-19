@@ -381,7 +381,8 @@ isssues, and can be enabled by setting the following environment variables:
 If you're experiencing an issue with the underlying toolchain (NEO, IGC, etc), you may
 want to use a debug build of these components, which also perform additional
 validation. This can be done simply by calling `oneAPI.set_debug!(true)` and restarting
-your Julia session. This sets a preference used by the respective JLL packages.
+your Julia session. This sets a preference used by the respective JLL packages, so it is not
+available on Windows, where these components come with the Intel graphics driver.
 
 ### Using a local toolchain
 

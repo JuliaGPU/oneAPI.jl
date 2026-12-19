@@ -84,7 +84,8 @@ export EnableDebugBreak=0  # works around intel/compute-runtime#639
 
 ### Debug Mode
 
-Enable debug mode in oneAPI.jl to use debug builds of underlying toolchains (if available):
+Enable debug mode in oneAPI.jl to use debug builds of underlying toolchains (if available;
+not on Windows, where the toolchain comes with the Intel graphics driver):
 
 ```julia
 oneAPI.set_debug!(true)

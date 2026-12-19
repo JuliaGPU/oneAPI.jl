@@ -252,6 +252,10 @@ function __init__()
 end
 
 function set_debug!(debug::Bool)
+    # the debug builds are those of NEO_jll and libigc_jll, which Windows doesn't use
+    @static if Sys.iswindows()
+        error("oneAPI debug mode is not available on Windows, where the driver and graphics compiler come with the Intel graphics driver")
+    end
     for jll in [oneL0.NEO_jll, oneL0.NEO_jll.libigc_jll]
         Preferences.set_preferences!(jll, "debug" => string(debug); force=true)
     end
