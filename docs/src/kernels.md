@@ -66,22 +66,24 @@ are 1-based, so they can be used to index Julia arrays directly. See
 ## Dynamic Memory Allocation
 
 Kernels can allocate Julia objects, such as a `Ref` passed to a `@noinline` function or a
-boxed value in an `Any` field. Allocations that survive optimization use a 1 KiB heap
-private to each work-item. Each allocation is rounded up to 16 bytes, and memory is only
-reclaimed when the work-item exits. Allocated objects must not be shared with other
-work-items or retained across kernel launches.
+boxed value in an `Any` field. Objects that survive optimization are stored in the private
+memory of the work-item that allocates them, and only live as long as the kernel: they must
+not be shared with other work-items or retained across kernel launches.
 
-When the heap is exhausted, the work-item prints an error and throws an exception (see
-[Exceptions](@ref)), so kernel output may be incomplete:
+An object allocated in a loop reuses its storage in every iteration. When an object may
+outlive the loop iteration or recursive call that allocates it, for example because a loop
+carries it into the next iteration, the kernel is rejected when it is compiled:
 
 ```
-ERROR: Out of dynamic GPU memory (trying to allocate 4 bytes)
+ERROR: InvalidIRError: compiling MethodInstance for kernel(...) resulted in invalid LLVM IR
+Reason: unsupported allocation of an object that may outlive the loop iteration that allocates it
 ```
 
-Kernels without remaining allocations do not reserve an arena. The device compiler may
-optimize away some heap storage, but allocations can increase private-memory use and
-reduce performance. Avoid repeated allocations in loops: even short-lived objects consume
-heap space until the work-item exits.
+This analysis is conservative: storing a reference to an object in another object also
+counts as letting it escape the iteration.
+
+Objects that survive optimization increase the kernel's use of private memory, which can
+reduce performance.
 
 
 ## Large Arguments
