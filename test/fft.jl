@@ -1,9 +1,4 @@
 using Test
-
-if Sys.iswindows()
-@warn "Skipping unsupported oneMKL FFT tests"
-else
-
 using oneAPI
 using oneAPI.oneMKL.FFT
 using AbstractFFTs
@@ -246,5 +241,3 @@ end
     @test oneAPI._allocated_bytes[] == before
 end
 end
-
-end # oneMKL FFT tests

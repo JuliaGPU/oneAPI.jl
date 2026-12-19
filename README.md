@@ -22,8 +22,7 @@
 oneAPI.jl provides support for working with the [oneAPI unified programming
 model](https://software.intel.com/en-us/oneapi). The package is verified to work with the
 (currently) only implementation of this interface [that is part of the Intel Compute
-Runtime](https://github.com/intel/compute-runtime), only available on Linux.
-Windows support is experimental.
+Runtime](https://github.com/intel/compute-runtime), available on Linux and Windows.
 
 
 ## Status
@@ -45,10 +44,18 @@ issues might be present. Some operations may still be unavailable or slow.
 ## Quick start
 
 You need to use Julia 1.10 or higher, and it is strongly advised to use [the official
-binaries](https://julialang.org/downloads/). For now, only Linux is supported.
-On Windows, you need to use the second generation Windows Subsystem for Linux (WSL2).
-**If you're using Intel Arc GPUs (A580, A750, A770, etc), you need to use at least
-Linux 6.2.** For other hardware, any recent Linux distribution should work.
+binaries](https://julialang.org/downloads/). Linux and x86-64 Windows are supported:
+
+- On Linux, **if you're using Intel Arc GPUs (A580, A750, A770, etc), you need to use at
+  least Linux 6.2.** For other hardware, any recent Linux distribution should work.
+- On Windows, you need a recent Intel graphics driver, which provides the oneAPI
+  implementation. The oldest driver tested successfully is 32.0.101.9261; with older ones,
+  oneAPI.jl warns that kernels may fail to compile. The oneAPI toolkit is not needed: oneMKL comes with oneAPI.jl.
+- Under WSL2, oneAPI.jl uses the same binaries as on Linux, with GPU access provided by
+  the Intel graphics driver on the Windows host. No additional Linux GPU driver packages or
+  custom kernel are required. WDDM memory-manager aborts have been reported under WSL2
+  ([intel/compute-runtime#1032](https://github.com/intel/compute-runtime/issues/1032),
+  [#1060](https://github.com/intel/compute-runtime/issues/1060)), so prefer native Windows.
 
 Once you have installed Julia, proceed by entering the package manager REPL mode by pressing
 `]` and adding the oneAPI package:
@@ -57,9 +64,10 @@ Once you have installed Julia, proceed by entering the package manager REPL mode
 pkg> add oneAPI
 ```
 
-This installation will take a couple of minutes to download necessary binaries, such as the
-oneAPI loader, several SPIR-V tools, etc. For now, the oneAPI.jl package also depends on
-[the Intel implementation](https://github.com/intel/compute-runtime) of the oneAPI spec.
+This installation will take a couple of minutes to download necessary binaries, such as
+several SPIR-V tools, oneMKL, and on Linux the oneAPI loader. For now, the oneAPI.jl
+package also depends on [the Intel implementation](https://github.com/intel/compute-runtime)
+of the oneAPI spec.
 That means you need compatible hardware; refer to the Intel documentation for more details.
 
 Once you have oneAPI.jl installed, perform a smoke test by calling the `versioninfo()` function:
@@ -373,7 +381,8 @@ isssues, and can be enabled by setting the following environment variables:
 If you're experiencing an issue with the underlying toolchain (NEO, IGC, etc), you may
 want to use a debug build of these components, which also perform additional
 validation. This can be done simply by calling `oneAPI.set_debug!(true)` and restarting
-your Julia session. This sets a preference used by the respective JLL packages.
+your Julia session. This sets a preference used by the respective JLL packages, so it is not
+available on Windows, where these components come with the Intel graphics driver.
 
 ### Using a local toolchain
 

@@ -1,9 +1,5 @@
-if Sys.iswindows()
-@warn "Skipping unsupported oneKML tests"
-else
-
 using oneAPI
-    using oneAPI.oneMKL: band, bandex, oneSparseMatrixCSR, oneSparseMatrixCOO, oneSparseMatrixCSC
+using oneAPI.oneMKL: band, bandex, oneSparseMatrixCSR, oneSparseMatrixCOO, oneSparseMatrixCSC
 
 using SparseArrays
 using LinearAlgebra
@@ -2456,5 +2452,3 @@ end
     @test_throws PosDefException cholesky(Hermitian(oneArray(D), :L))
     @test !issuccess(cholesky(Hermitian(oneArray(D), :L); check = false))
 end
-
-end # oneMKL tests

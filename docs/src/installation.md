@@ -4,8 +4,26 @@
 
 oneAPI.jl requires:
 - **Julia**: 1.10 or higher
-- **OS**: Linux (recommended) or Windows (experimental via WSL2)
-- **Hardware**: Intel Gen9 graphics or newer. For Intel Arc GPUs (A580, A750, A770, etc), **Linux 6.2+** is required.
+- **OS**: Linux, or Windows on x86-64
+- **Hardware**: Intel Gen9 graphics or newer. On Linux, Intel Arc GPUs (A580, A750, A770, etc) require **Linux 6.2+**.
+
+### Windows
+
+On x86-64 Windows, oneAPI.jl uses the oneAPI implementation and Level Zero loader that
+come with the Intel graphics driver, so you need a recent one. The oneAPI toolkit is not
+needed: oneMKL and the SYCL runtime are downloaded with oneAPI.jl, like on Linux. The oldest
+Windows driver tested successfully is 32.0.101.9261 (Level Zero build 40674), on an Arc
+A770; older drivers trigger a warning because some kernels may fail to compile. Updated
+drivers for Intel Arc GPUs are available from [Intel's download
+page](https://www.intel.com/content/www/us/en/download/785597/intel-arc-graphics-windows.html).
+Native Windows is tested on a GPU manually; CI does not cover it.
+
+oneAPI.jl also works under WSL2, where it uses the same binaries as on Linux. No additional
+Linux GPU driver packages or custom kernel are required: the Intel graphics driver on the
+Windows host provides GPU access, which needs a current WSL2 with GPU support (`/dev/dxg`
+present in the distribution). WDDM memory-manager aborts have been reported under WSL2
+([intel/compute-runtime#1032](https://github.com/intel/compute-runtime/issues/1032),
+[#1060](https://github.com/intel/compute-runtime/issues/1060)), so prefer native Windows.
 
 ## Installing oneAPI.jl
 
@@ -16,9 +34,10 @@ pkg> add oneAPI
 ```
 
 This will automatically download the necessary binary dependencies, including:
-- `oneAPI loader`
+- `oneAPI loader` (on Linux)
 - `SPIR-V tools`
-- `Intel Compute Runtime` (if compatible hardware is found)
+- `oneMKL` and the SYCL runtime
+- `Intel Compute Runtime` (on Linux)
 
 ## Verifying Installation
 
@@ -35,7 +54,8 @@ The output should list the binary dependencies, toolchain versions, available dr
 
 If no drivers or devices are detected, ensure that you have the correct Intel graphics drivers installed for your system.
 - On Linux, check if `libze_intel_gpu.so` or similar libraries are available.
-- On Windows (WSL2), ensure you have the latest Intel graphics drivers installed on the host Windows system and that WSL2 is configured to access the GPU.
+- On Windows, ensure you have a recent Intel graphics driver installed.
+- Under WSL2, ensure the Windows host has a recent Intel graphics driver, and that `/dev/dxg` exists in the WSL2 distribution.
 
 You can explicitly select drivers and devices if multiple are available:
 
@@ -90,7 +110,7 @@ kernel drivers at a cost to other processes using the GPU, is described in the
 !!! warning
     Using system libraries instead of the provided artifacts is **not recommended** for most users. Only use this approach if you have specialized requirements or custom Intel binaries.
 
-By default, oneAPI.jl uses pre-built binary artifacts (JLLs) for the Intel Compute Runtime, oneAPI loader, and related libraries. However, you may need to use system-installed libraries in certain situations:
+On Linux, oneAPI.jl uses pre-built binary artifacts (JLLs) for the Intel Compute Runtime, oneAPI loader, and related libraries by default. (On Windows, these come with the Intel graphics driver, and this section does not apply.) However, you may need to use system-installed libraries in certain situations:
 
 - Custom or newer Intel graphics drivers
 - Specialized hardware configurations

@@ -15,6 +15,10 @@ belong to.
 
 *New features*:
 
+- oneMKL and SYCL are now available on native x86-64 Windows, so WSL2 is no longer needed
+  there. Only a recent Intel graphics driver is needed; the oneAPI toolkit is not. WSL2 keeps
+  working with the Linux binaries, without additional Linux GPU driver packages or a custom
+  kernel, but WDDM memory-manager aborts have been reported there.
 - Experimental support for the matrix engines of Data Center GPU Max devices: kernels
   launched with `@oneapi sub_group_size=16` can use
   `oneAPI.sub_group_f16_f16_matrix_mad_k16`, a sub-group matrix multiply-accumulate of
