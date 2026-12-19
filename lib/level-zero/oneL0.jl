@@ -15,6 +15,7 @@ using GPUCompiler: ExceptionSite
 if Sys.iswindows()
     const libze_loader = "ze_loader"
 else
+    import Artifacts
     using NEO_jll
     using oneAPI_Level_Zero_Loader_jll
 end
@@ -203,6 +204,30 @@ const direct_submission_forced = Ref(false)
 # the driver libraries the Level Zero loader will use
 driver_libraries() = filter(!isempty, strip.(split(get(ENV, "ZE_ENABLE_ALT_DRIVERS", ""), ',')))
 
+# The version of libigc_jll, if `initialize` pointed the loader at the NEO driver from
+# NEO_jll alone and both JLLs use their own artifacts, i.e. the binaries whose fixes and
+# backports we know; `nothing` otherwise (e.g. with another driver in `ZE_ENABLE_ALT_DRIVERS`,
+# preferences that override the JLLs' library paths, as `res/local.jl` writes, or replaced
+# artifacts), and on Windows. If another library initialized the Level Zero loader first,
+# the loader may use other drivers than the ones this is based on; we can't detect that.
+const jll_igc_version = Ref{Union{Nothing,VersionNumber}}(nothing)
+
+function isinside(path, dir)
+    ispath(path) && isdir(dir) || return false
+    p, d = splitpath(realpath(path)), splitpath(realpath(dir))
+    return length(p) > length(d) && p[1:length(d)] == d
+end
+
+# Whether `path` is in the artifact `name` that `jll`'s Artifacts.toml selects, and not in a
+# replacement from `Overrides.toml` or a dev'ed JLL's `override` directory.
+function in_jll_artifact(jll::Module, name::String, path::String)
+    hash = Artifacts.artifact_hash(name, joinpath(pkgdir(jll), "Artifacts.toml");
+                                   platform=jll.host_platform)
+    hash === nothing && return false
+    dir = Artifacts.artifact_path(hash; honor_overrides=false)
+    return isdir(dir) && samefile(jll.artifact_dir, dir) && isinside(path, dir)
+end
+
 # Returns the environment variables it set, for the caller to remove once NEO has read them,
 # so that child processes don't inherit them (and the preference decides for them too).
 function configure_direct_submission()
@@ -241,6 +266,7 @@ end
 function initialize(; quiet::Bool=false)
     functional[] = false
     forced = String[]
+    jll_igc_version[] = nothing
 
     # Driver handles are process-local, so nothing keyed on one may survive into another
     # process through a precompiled image.
@@ -285,6 +311,11 @@ function initialize(; quiet::Bool=false)
         # also when no system NEO is installed.
         if driver_libraries() == [NEO_jll.libze_intel_gpu]
             Libdl.dlopen(NEO_jll.libze_intel_gpu, RTLD_LAZY | RTLD_DEEPBIND; throw_error=false)
+            libigc_jll = NEO_jll.libigc_jll
+            if in_jll_artifact(NEO_jll, "NEO", NEO_jll.libze_intel_gpu) &&
+               in_jll_artifact(libigc_jll, "libigc", libigc_jll.libigc)
+                jll_igc_version[] = pkgversion(libigc_jll)
+            end
         end
     end
 

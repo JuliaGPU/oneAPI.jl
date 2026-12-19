@@ -6,6 +6,7 @@ version = "2.11.0"
 [deps]
 AbstractFFTs = "621f4979-c628-5d54-868e-fcf4e3e8185c"
 Adapt = "79e6a3ab-5dfb-504d-930d-738a2a938a0e"
+Artifacts = "56f22d72-fd6d-98f1-02f0-08ddc0907c33"
 CEnum = "fa961155-64e5-5f13-b03f-caf6b980ea82"
 Crayons = "a8cc5b0e-0ffa-5ad4-8c14-923d3ee1735f"
 GPUArrays = "0c68f7d7-f131-5f86-a1c3-88cf8149b2d7"

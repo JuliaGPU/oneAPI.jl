@@ -717,6 +717,16 @@ end
     @test_throws oneAPI.InvalidIRError @oneapi f(oneArray(Int128[3]))
 end
 
+@testset "#783: IGC versions that round bfloat16 correctly" begin
+    @test !oneAPI._igc_rounds_bfloat16(nothing, 40674)
+    @test oneAPI._igc_rounds_bfloat16(nothing, 40734)
+    @test !oneAPI._igc_rounds_bfloat16(v"2.41.5+6", 0)
+    @test oneAPI._igc_rounds_bfloat16(v"2.41.5+7", 0)
+    @test oneAPI._igc_rounds_bfloat16(v"2.41.5+10", 0)
+    @test !oneAPI._igc_rounds_bfloat16(v"2.42.3+0", 0)
+    @test oneAPI._igc_rounds_bfloat16(v"2.43.9+0", 0)
+end
+
 @static if isdefined(Core, :BFloat16)
 if oneAPI.compiler_config(device()).target.supports_bfloat16
 @testset "#783: BFloat16 arithmetic" begin
