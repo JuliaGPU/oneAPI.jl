@@ -154,7 +154,10 @@ init_worker_code = quote
     # because GPUArrays' generic sparse broadcast only supports vectors, CSR and CSC).
     # oneMKL itself is only needed for linear algebra, so integer element types are the only
     # ones to exclude: the testsuite's sprand/mapreduce checks do not make sense for them.
-    TestSuite.sparse_types(::Type{<:oneArray}) = (oneMKL.oneSparseMatrixCSR, oneMKL.oneSparseMatrixCSC)
+    # Without oneMKL (on Windows), there are no sparse types to test.
+    if !Sys.iswindows()
+        TestSuite.sparse_types(::Type{<:oneArray}) = (oneMKL.oneSparseMatrixCSR, oneMKL.oneSparseMatrixCSC)
+    end
     function TestSuite.supported_eltypes(::Type{<:oneArray}, test)
         typs = copy(eltypes)
         if startswith(string(test), "test_sparse")
