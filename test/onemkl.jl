@@ -2024,13 +2024,13 @@ end
                 @test LAPACK.potrf!('U', oneArray(Hj))[2] == j
                 @test !issuccess(cholesky(Hermitian(oneArray(Hj), :L); check = false))
             end
-            # oneMKL (2026.1, Intel Data Center GPU Max) names the failing column relative to
-            # its 32-wide panel beyond column 32 (column 50 comes back as 18, or as 1042 for
-            # complex types); the factor's diagonal still holds the failed pivot at column j
+            # oneMKL before 2026.3 names the failing column relative to its 32-wide panel
+            # beyond column 32 (column 50 comes back as 18, or as 1042 for complex types);
+            # the factor's diagonal still holds the failed pivot at column j
             for j in (33, 50, N)
                 Hj = copy(H); Hj[j, j] = -one(elty)
                 d_Hj, info = LAPACK.potrf!('L', oneArray(Hj))
-                @test_broken info == j
+                @test info == j broken=(oneMKL.version() < v"2026.3")
                 d = real.(diag(collect(d_Hj)))
                 @test findfirst(x -> !(isfinite(x) && x > 0), d) == j
             end
