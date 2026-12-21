@@ -91,6 +91,9 @@ function generate_headers(library::String, filename::Vector{String}; pattern::St
     # new in oneMKL 2026.2; skipped so that the sources keep building against 2025.3 (LTS)
     occursin("gemmtr(", header) && continue  # BLAS routine
     occursin("getri_batch", header) && occursin("ldainv", header) && continue  # LAPACK routine
+    # oneMKL 2026.3 adds overloads of the strided batch factorizations that also report
+    # per-matrix status in `info`; they'd replace the existing wrappers of the same name
+    occursin(r"\bint64_t \*info\b", header) && continue  # LAPACK routine
 
     # Check if the routine is a template
     template = occursin("template", header)

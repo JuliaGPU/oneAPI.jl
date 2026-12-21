@@ -47,15 +47,7 @@ if(WIN32)
   list(TRANSFORM ONEMKL_LIBRARIES APPEND _dll)
   target_link_libraries(oneapi_support ${ONEMKL_LIBRARIES} sycl)
 else()
-  target_link_libraries(oneapi_support
-    ${ONEMKL_LIBRARIES}
-    sycl
-
-    # XXX: we don't want to link against this plugin, but otherwise the run-time
-    #      loader doesn't find it (since it's located in the non-global Conda
-    #      library directory, and we can't set LD_LIBRARY_PATH from within Julia).
-    ur_adapter_level_zero
-  )
+  target_link_libraries(oneapi_support ${ONEMKL_LIBRARIES} sycl)
 endif()
 
 install(TARGETS oneapi_support
