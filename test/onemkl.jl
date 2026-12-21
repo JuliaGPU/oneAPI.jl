@@ -1581,6 +1581,14 @@ end
                     @test issymmetric(SparseMatrix(Asq + transpose(Asq)))
                     @test SparseMatrixCSC(triu(Bsq)) == triu(Asq)
                     @test SparseMatrixCSC(tril(Bsq, -1)) == tril(Asq, -1)
+
+                    # a Float64 tolerance, which the device may not support, close to values
+                    # that it doesn't round to exactly
+                    v = real(T)(0.3)
+                    Atol = sparse([1, 2, 3, 4], [1, 2, 3, 4], T[v, prevfloat(v), nextfloat(v), 1], 4, 4)
+                    Btol = SparseMatrix(Atol)
+                    @test droptol!(Btol, 0.3) === Btol
+                    @test SparseMatrixCSC(Btol) == droptol!(copy(Atol), 0.3)
                 end
             end
 
