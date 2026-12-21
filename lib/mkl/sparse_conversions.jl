@@ -267,8 +267,12 @@ end
 LinearAlgebra.triu(A::oneSparseMatrixCOO, k::Integer = 0) = _select(A, A.rowInd .+ k .<= A.colInd)
 LinearAlgebra.tril(A::oneSparseMatrixCOO, k::Integer = 0) = _select(A, A.rowInd .+ k .>= A.colInd)
 
-function SparseArrays.droptol!(A::oneSparseMatrixCOO, tol::Real)
-    mask = abs.(A.nzVal) .> tol
+function SparseArrays.droptol!(A::oneSparseMatrixCOO{Tv}, tol::Real) where {Tv}
+    # compare in the precision of the values, as the device may not support Float64.
+    # rounding down keeps exactly the entries for which `abs(x) > tol`.
+    R = real(Tv)
+    tol′ = R <: AbstractFloat ? R(tol, RoundDown) : tol
+    mask = abs.(A.nzVal) .> tol′
     _invalidate_handle!(A)
     A.rowInd = A.rowInd[mask]
     A.colInd = A.colInd[mask]

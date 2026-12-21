@@ -39,6 +39,8 @@ belong to.
 - Broadcasting over a transposed or adjoint `oneSparseMatrixCSR` or `oneSparseMatrixCSC`,
   including operations that LinearAlgebra implements with a broadcast such as `α * A'` and
   `A' / α`, indexed the matrix element by element. It now runs on the device.
+- `droptol!` on oneMKL sparse matrices no longer fails to compile on devices without
+  `Float64` support when the tolerance is a `Float64`.
 
 ## v2.11 (December 2026)
 
