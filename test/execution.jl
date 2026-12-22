@@ -1517,108 +1517,148 @@ end
 
 # Keep allocation consumers at top level so kernels do not capture test state.
 
-@noinline heap_consume(r::Base.RefValue{Float32}) = r[] + 1.0f0
+@noinline consume_object(r::Base.RefValue{Float32}) = r[] + 1.0f0
 
-struct HeapAnyBox
+struct AnyBox
     x::Any
 end
-@noinline heap_consume(b::HeapAnyBox) = (b.x::Float32) * 2.0f0
+@noinline consume_object(b::AnyBox) = (b.x::Float32) * 2.0f0
 
-@testset "device heap" begin
+struct ScratchArrays
+    a::MVector{4, Float32}
+    b::MVector{4, Float32}
+    c::MVector{4, Float32}
+end
+@noinline scratch_sum(s::ScratchArrays, i::Int) = @inbounds s.a[i] + 2s.b[i] + 4s.c[i]
+@noinline scratch_array(x::Float32) = MVector{4, Float32}(x, x + 1.0f0, x + 2.0f0, x + 3.0f0)
+@noinline scratch_get(v::MVector{4, Float32}, j::Int) = @inbounds v[j]
+
+@testset "objects in private memory" begin
     # Keep objects alive across a call so allocation survives Julia/LLVM optimization.
+    # Every work-item has its own.
     function ref_kernel(a)
         i = get_global_id()
-        @inbounds a[i] = heap_consume(Ref(a[i]))
+        @inbounds a[i] = consume_object(Ref(a[i]))
         return
     end
-    a = oneArray(Float32[41])
-    @oneapi ref_kernel(a)
-    @test Array(a) == [42]
+    n = 4096
+    a = oneArray(Float32.(1:n))
+    @oneapi items = 256 groups = n ÷ 256 ref_kernel(a)
+    @test Array(a) == Float32.(2:(n + 1))
 
     # so is a struct whose `Any` field boxes its value
     function anybox_kernel(a)
         i = get_global_id()
-        @inbounds a[i] = heap_consume(HeapAnyBox(a[i]))
+        @inbounds a[i] = consume_object(AnyBox(a[i]))
         return
     end
     a = oneArray(Float32[21])
     @oneapi anybox_kernel(a)
     @test Array(a) == [42]
 
-    # every work-item has its own heap
-    n = 4096
-    a = oneArray(Float32.(1:n))
-    @oneapi items = 256 groups = n ÷ 256 ref_kernel(a)
-    @test Array(a) == Float32.(2:(n + 1))
-
-    # objects stay valid across later allocations by the same work-item. Selected with
-    # branches rather than indexed from a tuple: under `--check-bounds=yes` the bounds check
-    # of a dynamic tuple index reads the field count through a host pointer, which cannot
-    # work on the device.
-    function select_kernel(a, idx)
+    # objects stay valid while others are allocated. Selected with branches rather than
+    # indexed from a tuple: under `--check-bounds=yes` the bounds check of a dynamic tuple
+    # index reads the field count through a host pointer, which cannot work on the device.
+    function select_kernel(a)
         i = get_global_id()
         r1 = Ref(a[i] * 1)
         r2 = Ref(a[i] * 2)
         r3 = Ref(a[i] * 3)
         r4 = Ref(a[i] * 4)
-        r = idx == 1 ? r1 : idx == 2 ? r2 : idx == 3 ? r3 : r4
-        @inbounds a[i] = heap_consume(r)
+        r = i == 1 ? r1 : i == 2 ? r2 : i == 3 ? r3 : r4
+        @inbounds a[i] = consume_object(r)
         return
     end
     a = oneArray(Float32[1, 2, 3, 4])
-    @oneapi items = 4 select_kernel(a, 3)
-    @test Array(a) == Float32[4, 7, 10, 13]
+    @oneapi items = 4 select_kernel(a)
+    @test Array(a) == Float32[2, 5, 10, 17]
 
-    # nothing is freed: a work-item that allocates more than the heap holds runs out of
-    # memory, which is reported, and exits without writing its result
+    # an object per loop iteration reuses its storage, however many iterations run
     function loop_kernel(a, n)
         i = get_global_id()
         @inbounds x = a[i]
         for _ in 1:n
-            x = heap_consume(Ref(x))
+            x = consume_object(Ref(x))
         end
         @inbounds a[i] = x
         return
     end
-    fits = oneAPI.HEAP_SIZE ÷ oneAPI.HEAP_ALIGNMENT
     a = oneArray(Float32.(1:256))
-    @oneapi items = 256 loop_kernel(a, fits)
-    @test Array(a) == Float32.(1:256) .+ fits
-    # A later launch starts with an empty heap, even after using the entire arena.
-    @oneapi items = 256 loop_kernel(a, fits)
-    @test Array(a) == Float32.(1:256) .+ 2 * fits
-    a = oneArray(Float32[1])
-    err, out = @grab_output begin
-        @oneapi loop_kernel(a, fits + 1)
-        try synchronize(); nothing catch err; err end
-    end
-    @test err isa KernelException
-    @test occursin("Out of dynamic GPU memory", out)
-    @test Array(a) == [1]
+    @oneapi items = 256 loop_kernel(a, 1000)
+    @test Array(a) == Float32.(1:256) .+ 1000
 
-    # Failed requests must not consume space. Exercise the size arithmetic directly,
-    # including overflow when rounding up and allocations with different sizes.
-    function allocation_kernel(out, sizes)
-        for i in eachindex(sizes)
-            ptr = oneAPI.malloc(sizes[i])
-            out[i] = UInt(ptr)
+    n = 256
+    src = oneArray(Float32.(1:n))
+    dst = oneAPI.zeros(Float32, n)
+
+    @testset "returned from a function" begin
+        # and written through the one selected at run time
+        function mutate_kernel(dst, src)
+            i = get_global_id()
+            x = @inbounds src[i]
+            v = scratch_array(x)
+            w = scratch_array(1000x)
+            u = isodd(i) ? v : w
+            @inbounds u[1] = 0.0f0
+            @inbounds dst[i] = v[1] + w[1]
+            return
         end
+        @oneapi items = n mutate_kernel(dst, src)
+        @test Array(dst) == Float32[isodd(i) ? 1000i : i for i in 1:n]
+    end
+
+    @testset "stored in an aggregate" begin
+        function aggregate_kernel(dst, src)
+            i = get_global_id()
+            x = @inbounds src[i]
+            s = ScratchArrays(scratch_array(x), scratch_array(2x), scratch_array(4x))
+            @inbounds dst[i] = scratch_sum(s, (i - 1) % 4 + 1)
+            return
+        end
+        # XXX: a reference loaded from memory may point anywhere, so GPUCompiler rejects
+        #      converting it to the private `Ptr` that indexing an `MVector` uses
+        compiles = try
+            @oneapi launch = false aggregate_kernel(dst, src)
+            true
+        catch err
+            err isa oneAPI.GPUCompiler.InvalidIRError || rethrow()
+            false
+        end
+        @test_broken compiles
+        if compiles
+            @oneapi items = n aggregate_kernel(dst, src)
+            @test Array(dst) == Float32[21i + 7((i - 1) % 4) for i in 1:n]
+        end
+    end
+
+    @testset "returned from a function in a loop" begin
+        function loop_array_kernel(dst, src)
+            i = get_global_id()
+            x = @inbounds src[i]
+            acc = 0.0f0
+            for k in 1:1000
+                acc += scratch_get(scratch_array(x + k), (i + k) % 4 + 1)
+            end
+            @inbounds dst[i] = acc
+            return
+        end
+        @oneapi items = n loop_array_kernel(dst, src)
+        @test Array(dst) == Float32[sum(i + k + (i + k) % 4 for k in 1:1000) for i in 1:n]
+    end
+
+    # an object that is still live when the next iteration allocates is rejected
+    function carried_kernel(dst, src)
+        i = get_global_id()
+        v = scratch_array(@inbounds src[i])
+        for k in 1:i
+            w = scratch_array(Float32(k))
+            @inbounds w[1] += v[1]
+            v = w
+        end
+        @inbounds dst[i] = v[1]
         return
     end
-    sizes = oneArray(
-        Csize_t[
-            typemax(Csize_t), oneAPI.HEAP_SIZE + 1, 1, 17,
-            oneAPI.HEAP_SIZE - 3 * oneAPI.HEAP_ALIGNMENT, 1,
-        ]
-    )
-    out = oneAPI.zeros(UInt, length(sizes))
-    @oneapi allocation_kernel(out, sizes)
-    ptrs = Array(out)
-    @test ptrs[[1, 2, 6]] == [0, 0, 0]
-    @test all(!iszero, ptrs[3:5])
-    @test all(p -> p % oneAPI.HEAP_ALIGNMENT == 0, ptrs[3:5])
-    @test ptrs[4] - ptrs[3] == oneAPI.HEAP_ALIGNMENT
-    @test ptrs[5] - ptrs[4] == 2 * oneAPI.HEAP_ALIGNMENT
+    @test_throws "may outlive the loop iteration" @oneapi launch = false carried_kernel(dst, src)
 
     # These valid inputs must compile even if exception paths retain boxed arguments
     # (GPUCompiler.jl#906, exposed by preserving inferred invoke specializations).
@@ -1626,16 +1666,6 @@ end
     @test Array(exponent.(oneArray(powers))) == exponent.(powers)
     z = ComplexF32[1 + 2im, -3 + 4im, 0, 2 - 3im]
     @test Array(sqrt.(oneArray(z))) ≈ sqrt.(z)
-
-    # only kernels that allocate carry a heap
-    function plain_kernel(a)
-        i = get_global_id()
-        @inbounds a[i] += 1.0f0
-        return
-    end
-    T = Tuple{oneDeviceVector{Float32, oneAPI.AS.CrossWorkgroup}}
-    @test occursin(r"%heap\d* = alloca", sprint(io -> oneAPI.code_llvm(io, ref_kernel, T; kernel = true)))
-    @test !occursin(r"%heap\d* = alloca", sprint(io -> oneAPI.code_llvm(io, plain_kernel, T; kernel = true)))
 end
 
 # the exception a kernel threw, as reported by synchronizing `stream`
@@ -1749,16 +1779,16 @@ end
     @test_throws KernelException Array(a)
     @test kernel_exception() === nothing
 
-    # kernels that use the device heap too
-    function heap_oob_kernel(a, i)
-        x = heap_consume(Ref(a[1]))
+    # kernels that allocate objects too
+    function object_oob_kernel(a, i)
+        x = consume_object(Ref(a[1]))
         a[i] = x
         return
     end
     a = oneArray(Float32[1])
-    @oneapi debug_level=1 heap_oob_kernel(a, 2)
+    @oneapi debug_level=1 object_oob_kernel(a, 2)
     @test kernel_exception().name == "BoundsError"
-    @oneapi debug_level=1 heap_oob_kernel(a, 1)
+    @oneapi debug_level=1 object_oob_kernel(a, 1)
     @test kernel_exception() === nothing
     @test Array(a) == [2]
 
