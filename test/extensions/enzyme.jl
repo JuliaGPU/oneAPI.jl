@@ -9,7 +9,7 @@ using oneAPI: GPUCompiler
         job = EnzymeCore.compiler_job_from_backend(backend, typeof(identity), Tuple{Float32})
         @test job isa GPUCompiler.CompilerJob
         @test job.config.always_inline == always_inline
-        sub_group_size = KI.sub_group_size(backend)
-        @test job.config.params.sub_group_size == (sub_group_size > 0 ? sub_group_size : nothing)
+        sizes = KI.sub_group_sizes(backend)
+        @test job.config.params.sub_group_size == (isempty(sizes) ? nothing : first(sizes))
     end
 end
