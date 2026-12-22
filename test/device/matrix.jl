@@ -150,7 +150,7 @@ end
     # even with the enabled variant in the cache.
     without = synthetic_config(; backend, extensions = String[], sub_group_size = 16)
     msg = compile_error(matrix_mad_kernel, MatrixArgs, without)
-    @test msg !== nothing && occursin(MATRIX_EXT, msg)
+    @test msg !== nothing && occursin("InvalidIRError", msg) && occursin(MATRIX_EXT, msg)
 end
 
 # on this device, only kernels that request the width of a shape can use the instruction
