@@ -138,6 +138,31 @@ function GPUCompiler.finish_ir!(job::oneAPICompilerJob, mod::LLVM.Module,
     return entry
 end
 
+# The matrix instruction needs an extension that only some kernels are compiled with (see
+# `_subgroup_matrix_extension!`). Without it, LLVM's SPIR-V back-end fails with a fatal error,
+# so reject the kernel before it gets there.
+function GPUCompiler.validate_ir(job::oneAPICompilerJob, mod::LLVM.Module, callers)
+    errors = invoke(GPUCompiler.validate_ir,
+                    Tuple{CompilerJob{SPIRVCompilerTarget}, typeof(mod), typeof(callers)},
+                    job, mod, callers)
+
+    ext = "SPV_INTEL_subgroup_matrix_multiply_accumulate"
+    if GPUCompiler.spirv_extension_enabled(job.config.target.extensions, ext) !== true
+        for f in mod.functions
+            startswith(f.name, "_Z45__spirv_SubgroupMatrixMultiplyAccumulateINTEL") || continue
+            for inst in f.users
+                inst isa LLVM.CallInst || continue
+                push!(errors, ("sub-group matrix instruction without $ext, which is \
+                                only enabled for supported devices and sub-group sizes",
+                               GPUCompiler.backtrace(inst), string(inst)))
+                GPUCompiler.record_callers!(callers, errors[end], inst)
+            end
+        end
+    end
+
+    return errors
+end
+
 # Reserve a private arena only when device code reads the heap pointer. At this point,
 # GPUCompiler has threaded the state through callees as a leading by-value argument.
 #
