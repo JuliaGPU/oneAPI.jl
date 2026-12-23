@@ -647,10 +647,18 @@ function synchronize_all_streams(ctx::ZeContext, dev::Union{ZeDevice, Nothing})
         # finalizers disabled so no stream member can be destroyed between collection
         # and synchronization; the null-handle checks are defense in depth against
         # lists/queues finalized before their stream was registered stale.
+        # Unchecked, as checked calls reclaim memory when running out of it, which can end
+        # up here again. Inference gives up on that recursion, which trimming rejects.
         for stream in streams
-            stream.immediate.handle == C_NULL || oneL0.synchronize(stream.immediate)
+            if stream.immediate.handle != C_NULL
+                res = oneL0.unchecked_zeCommandListHostSynchronize(stream.immediate, typemax(UInt64))
+                res == oneL0.RESULT_SUCCESS || oneL0.throw_api_error(res)
+            end
             q = Base.@atomic stream.queue
-            (q === nothing || q.handle == C_NULL) || oneL0.synchronize(q)
+            if q !== nothing && q.handle != C_NULL
+                res = oneL0.unchecked_zeCommandQueueSynchronize(q, typemax(UInt64))
+                res == oneL0.RESULT_SUCCESS || oneL0.throw_api_error(res)
+            end
             # errors are left for the stream's task to report, as this can be a finalizer
             sq = Base.@atomic stream.sycl
             sq === nothing || SYCL.wait_quietly(sq)

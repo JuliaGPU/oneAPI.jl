@@ -76,13 +76,6 @@ const deferred_descriptors = Descriptor[]
 # Never held across anything that can yield, and with finalizers disabled on regular tasks.
 const deferred_descriptors_lock = Threads.SpinLock()
 
-function _defer_destroy(desc::Descriptor)
-    lock(deferred_descriptors_lock) do
-        push!(deferred_descriptors, desc)
-    end
-    return
-end
-
 function flush_deferred_dft_releases()
     GC.enable_finalizers(false)
     descs = try
@@ -103,6 +96,15 @@ function flush_deferred_dft_releases()
             @warn "Error destroying oneMKL DFT descriptor (status $st)"
         end
         desc.handle = C_NULL
+    end
+    return
+end
+
+function _defer_destroy(desc::Descriptor)
+    # descriptors hold device memory outside the pool
+    oneAPI.oneL0.register_reclaim_callback!(@cfunction(flush_deferred_dft_releases, Cvoid, ()))
+    lock(deferred_descriptors_lock) do
+        push!(deferred_descriptors, desc)
     end
     return
 end
