@@ -156,7 +156,7 @@ end
 # known yet. instead, the allocations are collected, if requested, so that the launch can
 # take ownership of them right before submitting the kernel.
 struct KernelAdaptor
-  refs::Union{Nothing, Vector{DataRef}}
+  refs::Union{Nothing, Vector{AnyDataRef}}
 end
 KernelAdaptor() = KernelAdaptor(nothing)
 
@@ -571,13 +571,13 @@ end
 @inline function launch_managed(kernel::HostKernel, source, args::Tuple;
                                 queue::Union{oneStream, ZeCommandQueue}=global_stream(context(), device()),
                                 kwargs...)
-    refs = DataRef[]
+    refs = AnyDataRef[]
     source === nothing || kernel_convert(source, refs)
     converted = convert_arguments(args, refs)
     kernel.spill === nothing ||
         return launch_spilled(kernel, source, args, converted, refs, queue, values(kwargs))
-    managed = Managed[ref[] for ref in refs]
-    ret = GC.@preserve source args with_ownership(queue, managed) do
+    managed = AnyManaged[ref[] for ref in refs]
+    ret = GC.@preserve source args @with_ownership queue managed begin
         call(kernel, converted; queue, roots=refs, kwargs...)
     end
     # memory that batches kept alive and turned out to be unused, also while waiting for
