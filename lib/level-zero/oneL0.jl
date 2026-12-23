@@ -67,13 +67,14 @@ end
 # alternative approach: make the structs mutable, and do memset + setfield
 zeroinit(::Type{T}) where {T} = convert(T, 0)
 zeroinit(::Type{T}) where {T<:CEnum.Cenum} = T(0)
-zeroinit(::Type{T}) where {T<:NTuple} = ntuple(_->zeroinit(T.parameters[1]), length(T.parameters))
-zeroinit(::Type{ze_driver_uuid_t}) = ze_driver_uuid_t(ntuple(_->zero(UInt8), 16))
-zeroinit(::Type{ze_device_uuid_t}) = ze_device_uuid_t(ntuple(_->zero(UInt8), 16))
+zeroinit(::Type{NTuple{N,T}}) where {N,T} = ntuple(_->zeroinit(T), Val(N))
+zeroinit(::Type{Tuple{}}) = ()
+zeroinit(::Type{ze_driver_uuid_t}) = ze_driver_uuid_t(zeroinit(NTuple{16,UInt8}))
+zeroinit(::Type{ze_device_uuid_t}) = ze_device_uuid_t(zeroinit(NTuple{16,UInt8}))
 zeroinit(::Type{_ze_native_kernel_uuid_t}) =
-    _ze_native_kernel_uuid_t(ntuple(_->zero(UInt8), 16))
+    _ze_native_kernel_uuid_t(zeroinit(NTuple{16,UInt8}))
 zeroinit(::Type{ze_kernel_uuid_t}) =
-    ze_kernel_uuid_t(ntuple(_->zero(UInt8), 16), ntuple(_->zero(UInt8), 16))
+    ze_kernel_uuid_t(zeroinit(NTuple{16,UInt8}), zeroinit(NTuple{16,UInt8}))
 
 # link extension objects in pNext
 function link_extensions(refs...)

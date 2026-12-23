@@ -339,5 +339,5 @@ function append_launch!(list, kernel, group_count::ZeDim, signal_event=nothing,
     group_count = ze_group_count_t(ZeDim3(group_count))
     zeCommandListAppendLaunchKernel(list, kernel, Ref(group_count),
                                     something(signal_event, C_NULL),
-                                    length(wait_events), [wait_events...])
+                                    length(wait_events), ZeEvent[wait_events...])
 end

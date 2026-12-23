@@ -61,7 +61,7 @@ append_signal!(list::AbstractZeCommandList, event::ZeEvent) = zeCommandListAppen
 Base.wait(event::ZeEvent, timeout::Number=typemax(UInt64)) =
     zeEventHostSynchronize(event, timeout)
 append_wait!(list::AbstractZeCommandList, events::ZeEvent...) =
-    zeCommandListAppendWaitOnEvents(list, length(events), [events...])
+    zeCommandListAppendWaitOnEvents(list, length(events), ZeEvent[events...])
 
 Base.reset(event::ZeEvent) = zeEventHostReset(event)
 append_reset!(list::AbstractZeCommandList, event::ZeEvent) = zeCommandListAppendEventReset(list, event)
