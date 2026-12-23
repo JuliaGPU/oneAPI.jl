@@ -465,7 +465,9 @@ function release_retired!(s::oneStream)
         empty!(s.retired)
         roots
     end
-    foreach(unsafe_free!, roots)
+    for ref in roots
+        unsafe_free!(ref::AnyDataRef)
+    end
     return
 end
 
