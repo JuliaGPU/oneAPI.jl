@@ -6,7 +6,7 @@ using ..oneL0
 
 using ..oneL0:
   ze_driver_handle_t, ze_device_handle_t, ze_context_handle_t,
-  ze_command_queue_handle_t, ze_event_handle_t
+  ze_command_list_handle_t, ze_event_handle_t
 
 using oneAPI_Support_jll
 
