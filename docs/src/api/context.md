@@ -65,21 +65,21 @@ Set the current Level Zero context for the calling task.
 Get the stream all oneAPI.jl operations of the calling task target for the given context
 and device. A stream holds an in-order asynchronous immediate command list, to which kernel
 launches, copies and fills are appended and submitted as they happen, plus a lazily-created
-companion command queue used only for SYCL/oneMKL interop. Streams are cached per task and
-(context, device) pair.
+companion queue, a second such list used only for SYCL/oneMKL interop. Streams are cached
+per task and (context, device) pair.
 
-### `global_queue(ctx::ZeContext, dev::ZeDevice) -> ZeCommandQueue`
+### `global_queue(ctx::ZeContext, dev::ZeDevice) -> ZeImmediateCommandList`
 
-Get the calling task's companion command queue for the given context and device — the
-queue oneMKL work is enqueued on through SYCL interop. Julia-side kernels, copies and fills
-do not use it, so synchronizing this queue does not wait for them; use `synchronize()` or
-`synchronize(global_stream(ctx, dev))` for that.
+Get the calling task's companion queue for the given context and device: the immediate
+command list oneMKL work is submitted to through SYCL interop. Julia-side kernels, copies
+and fills do not use it, so synchronizing this queue does not wait for them; use
+`synchronize()` or `synchronize(global_stream(ctx, dev))` for that.
 
 ### `synchronize()`
 
 Block the host thread until all operations on the global stream for the current context
 and device have completed: both the immediate command list and, if one has been created,
-the companion command queue. `synchronize(stream::oneStream)` does the same for an
+the companion queue. `synchronize(stream::oneStream)` does the same for an
 explicit stream. `synchronize()` also submits and waits for the work of tasks that
 finished without synchronizing, and reports exceptions their kernels threw and errors
 oneMKL reported asynchronously.

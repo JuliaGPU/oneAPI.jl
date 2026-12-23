@@ -262,11 +262,11 @@ end
 # The per-task submission target. `immediate` is where Julia-side work (kernels, copies,
 # fills) is submitted: an in-order asynchronous immediate command list. Kernel launches are
 # mostly recorded in batches first, see above.
-# `queue` exists only for SYCL/oneMKL interop, which requires a real command-queue
-# handle, and is created on first use. Work on the two executes independently, so
-# ordering at the oneMKL boundary is restored explicitly: `mkl_boundary!` (Julia → MKL)
-# drains the list before handing out the SYCL queue, and `mkl_dirty` makes the next
-# Julia-side submission drain the queue (MKL → Julia, see `mkl_wait!`).
+# `queue` is a second such list that exists only for SYCL/oneMKL interop, and is created on
+# first use. Work on the two executes independently, so ordering at the oneMKL boundary is
+# restored explicitly: `mkl_boundary!` (Julia → MKL) drains the list before handing out the
+# SYCL queue, and `mkl_dirty` makes the next Julia-side submission drain the queue
+# (MKL → Julia, see `mkl_wait!`).
 mutable struct oneStream
     const ctx::ZeContext
     const dev::ZeDevice
@@ -289,7 +289,7 @@ mutable struct oneStream
     error::Union{Nothing, Exception}
 
     # atomic because other tasks read it when waiting for work on memory this stream owns
-    Base.@atomic queue::Union{Nothing, ZeCommandQueue}
+    Base.@atomic queue::Union{Nothing, oneL0.ZeImmediateCommandList}
     # the SYCL queue wrapping `queue`, which oneMKL work is submitted to (a `syclQueue`)
     Base.@atomic sycl::Any
     mkl_dirty::Bool
@@ -540,8 +540,8 @@ end
 
 Get the stream all oneAPI.jl operations of the calling task target for the given context
 and device: an in-order asynchronous immediate command list for kernels, copies and
-fills, plus a lazily-created companion command queue for SYCL/oneMKL interop. Streams
-are cached per task and (context, device) pair.
+fills, plus a lazily-created companion queue for SYCL/oneMKL interop. Streams are cached
+per task and (context, device) pair.
 
 See also: [`global_queue`](@ref), [`synchronize`](@ref)
 """
@@ -553,23 +553,27 @@ function global_stream(ctx::ZeContext, dev::ZeDevice)
     end::oneStream
 end
 
-# the companion command queue of a stream, created on first use. Only the SYCL/oneMKL
-# interop path needs one; pure-Julia workloads never create a queue.
+# the companion queue of a stream, created on first use. Only the SYCL/oneMKL interop path
+# needs one; pure-Julia workloads never create it. It has to be an in-order immediate
+# command list: SYCL's v2 Level Zero adapter, the default on Xe2 and newer GPUs, can't wrap
+# anything else.
 function stream_queue(s::oneStream)
     q = Base.@atomic s.queue
     q === nothing || return q
-    q = ZeCommandQueue(s.ctx, s.dev; flags = oneL0.ZE_COMMAND_QUEUE_FLAG_IN_ORDER,
-                       priority = s.priority)
+    q = oneL0.ZeImmediateCommandList(s.ctx, s.dev;
+                                     flags = oneL0.ZE_COMMAND_QUEUE_FLAG_IN_ORDER,
+                                     mode = oneL0.ZE_COMMAND_QUEUE_MODE_ASYNCHRONOUS,
+                                     s.priority)
     Base.@atomic s.queue = q
     return q
 end
 
 """
-    global_queue(ctx::ZeContext, dev::ZeDevice) -> ZeCommandQueue
+    global_queue(ctx::ZeContext, dev::ZeDevice) -> ZeImmediateCommandList
 
-Get the calling task's companion command queue for the given context and device — the
-queue oneMKL work is enqueued on through SYCL interop. Julia-side kernels, copies and
-fills do not use it; they are appended to the task's [`global_stream`](@ref) immediate
+Get the calling task's companion queue for the given context and device: the immediate
+command list oneMKL work is submitted to through SYCL interop. Julia-side kernels, copies
+and fills do not use it; they are appended to the task's [`global_stream`](@ref) immediate
 command list instead.
 """
 global_queue(ctx::ZeContext, dev::ZeDevice) = stream_queue(global_stream(ctx, dev))
@@ -728,7 +732,7 @@ function synchronize_stream!(s::oneStream; blocking::Bool=false)
 end
 
 # wait for the oneMKL work on a stream's companion queue, returning a `SYCLError` for the
-# asynchronous errors it reported. waiting for the command queue first lets other tasks
+# asynchronous errors it reported. waiting for the companion queue first lets other tasks
 # run in the meantime; the SYCL queue is waited for to collect the errors.
 function wait_mkl(s::oneStream; blocking::Bool=false, foreign::Bool=true)
     err = nothing
@@ -849,7 +853,7 @@ function sycl_context(ctx=context(), dev=device())
     end
 end
 
-# Hands out the task's SYCL queue (wrapping the stream's companion command queue) for
+# Hands out the task's SYCL queue (wrapping the stream's companion queue) for
 # an imminent oneMKL call, which is why this is also the Julia → MKL ordering boundary:
 # `mkl_boundary!` drains the immediate command list on EVERY access, so device work the
 # wrappers prepared beforehand is complete before oneMKL work is enqueued. The wrappers
