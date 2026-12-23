@@ -12,6 +12,8 @@ import ..Preferences
 
 using GPUCompiler: ExceptionSite
 
+using GPUToolbox: Callback
+
 if Sys.iswindows()
     const libze_loader = "ze_loader"
 else
@@ -280,6 +282,7 @@ function initialize(; quiet::Bool=false)
     functional[] = false
     forced = String[]
     uses_jll_driver[] = false
+    empty!(_reclaim_callbacks)
 
     # Driver handles are process-local, so nothing keyed on one may survive into another
     # process through a precompiled image.

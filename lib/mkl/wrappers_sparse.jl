@@ -6,12 +6,6 @@
 const _deferred_sparse_handles = Vector{matrix_handle_t}()
 const _deferred_sparse_handles_lock = Threads.SpinLock()  # finalizers must not yield
 
-function _defer_release(handle::matrix_handle_t)
-    return lock(_deferred_sparse_handles_lock) do
-        push!(_deferred_sparse_handles, handle)
-    end
-end
-
 function flush_deferred_sparse_releases()
     handles = lock(_deferred_sparse_handles_lock) do
         if isempty(_deferred_sparse_handles)
@@ -35,6 +29,14 @@ function flush_deferred_sparse_releases()
         end
     end
     return synchronize(queue)
+end
+
+function _defer_release(handle::matrix_handle_t)
+    # handles hold memory in oneMKL
+    oneL0.register_reclaim_callback!(flush_deferred_sparse_releases)
+    return lock(_deferred_sparse_handles_lock) do
+        push!(_deferred_sparse_handles, handle)
+    end
 end
 
 # The CSC setters are exported by the support library unconditionally, but compile to
