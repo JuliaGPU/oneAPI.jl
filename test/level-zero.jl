@@ -378,7 +378,8 @@ if !oneL0.LTS[]
     queue = ZeCommandQueue(ctx, dev)
     event = ZeEventPool(ctx, 1)[1]
     pattern = host_alloc(ctx, 1)
-    buf = device_alloc(ctx, dev, 1024)
+    # NEO keeps memory of up to 256 MiB for reuse, whose address then remains valid
+    buf = device_alloc(ctx, dev, 2^28 + 1)
     oneL0.sync_each_submission(false) do
         execute!(queue) do list
             append_wait!(list, event)
