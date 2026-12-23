@@ -24,6 +24,11 @@ belong to.
   `oneAPI.sub_group_f16_f16_matrix_mad_k16`, a sub-group matrix multiply-accumulate of
   `Float16` inputs into `Float32`, where `oneAPI.subgroup_matrix_shapes` reports it as
   supported.
+- `@oneapi register_file=:large` compiles a kernel for 256 registers per hardware thread
+  instead of 128, on Arc, Data Center GPU Max and newer devices. This avoids register spills
+  in kernels with many live values, at the cost of half the threads per execution unit, so
+  it can lower the maximum work-group size. `register_file=:auto` lets the driver choose per
+  kernel on Data Center GPU Max and newer.
 - On native Windows, oneAPI.jl warns when the Intel graphics driver is older than the oldest
   one it is tested with (32.0.101.9261), because kernels may fail to compile with older
   drivers.
