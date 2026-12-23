@@ -258,7 +258,7 @@ end
 function _driver_supports_bfloat16_spirv(dev=device())
     @static isdefined(Core, :BFloat16) || return false
     oneL0.LTS[] && return false
-    _igc_rounds_bfloat16(oneL0.jll_igc_version[],
+    _igc_rounds_bfloat16(oneL0.jll_igc_version(),
                          oneL0.properties(dev.driver).driverVersion.patch) || return false
     ip = oneL0.ip_version(dev)
     ip === nothing && return false

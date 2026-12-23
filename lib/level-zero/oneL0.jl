@@ -205,13 +205,25 @@ const direct_submission_forced = Ref(false)
 # the driver libraries the Level Zero loader will use
 driver_libraries() = filter(!isempty, strip.(split(get(ENV, "ZE_ENABLE_ALT_DRIVERS", ""), ',')))
 
+# whether `initialize` pointed the loader at the NEO driver from NEO_jll alone
+const uses_jll_driver = Ref(false)
+
 # The version of libigc_jll, if `initialize` pointed the loader at the NEO driver from
 # NEO_jll alone and both JLLs use their own artifacts, i.e. the binaries whose fixes and
 # backports we know; `nothing` otherwise (e.g. with another driver in `ZE_ENABLE_ALT_DRIVERS`,
 # preferences that override the JLLs' library paths, as `res/local.jl` writes, or replaced
 # artifacts), and on Windows. If another library initialized the Level Zero loader first,
 # the loader may use other drivers than the ones this is based on; we can't detect that.
-const jll_igc_version = Ref{Union{Nothing,VersionNumber}}(nothing)
+#
+# Only the compiler needs this, and looking up artifacts can't be trimmed, so don't do it in
+# `initialize`.
+function jll_igc_version()
+    uses_jll_driver[] || return nothing
+    libigc_jll = NEO_jll.libigc_jll
+    in_jll_artifact(NEO_jll, "NEO", NEO_jll.libze_intel_gpu) &&
+        in_jll_artifact(libigc_jll, "libigc", libigc_jll.libigc) || return nothing
+    return pkgversion(libigc_jll)
+end
 
 function isinside(path, dir)
     ispath(path) && isdir(dir) || return false
@@ -267,7 +279,7 @@ end
 function initialize(; quiet::Bool=false)
     functional[] = false
     forced = String[]
-    jll_igc_version[] = nothing
+    uses_jll_driver[] = false
 
     # Driver handles are process-local, so nothing keyed on one may survive into another
     # process through a precompiled image.
@@ -312,11 +324,7 @@ function initialize(; quiet::Bool=false)
         # also when no system NEO is installed.
         if driver_libraries() == [NEO_jll.libze_intel_gpu]
             Libdl.dlopen(NEO_jll.libze_intel_gpu, RTLD_LAZY | RTLD_DEEPBIND; throw_error=false)
-            libigc_jll = NEO_jll.libigc_jll
-            if in_jll_artifact(NEO_jll, "NEO", NEO_jll.libze_intel_gpu) &&
-               in_jll_artifact(libigc_jll, "libigc", libigc_jll.libigc)
-                jll_igc_version[] = pkgversion(libigc_jll)
-            end
+            uses_jll_driver[] = true
         end
     end
 
