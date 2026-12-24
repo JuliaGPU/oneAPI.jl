@@ -41,6 +41,8 @@ belong to.
   `A' / α`, indexed the matrix element by element. It now runs on the device.
 - `droptol!` on oneMKL sparse matrices no longer fails to compile on devices without
   `Float64` support when the tolerance is a `Float64`.
+- On Xe2 and newer GPUs, the memory of collected arrays wasn't released when oneAPI.jl
+  reclaimed memory, only once other memory was freed later.
 
 ## v2.11 (December 2026)
 
