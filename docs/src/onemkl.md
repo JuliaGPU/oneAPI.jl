@@ -50,17 +50,26 @@ y = dA * x
 dB = dA' * dA
 ```
 
-Three storage formats are available: `oneSparseMatrixCSR`, `oneSparseMatrixCSC` and
-`oneSparseMatrixCOO`. They are subtypes of the corresponding GPUArrays.jl abstract types
-(`AbstractGPUSparseMatrixCSR`, `AbstractGPUSparseMatrixCSC`, `AbstractGPUSparseMatrixCOO`), so the
-generic sparse functionality of GPUArrays.jl is available: broadcasting (zero-preserving functions
-return a sparse matrix, others a dense `oneArray`), `sum`/`mapreduce` (also along a dimension),
-`norm`/`opnorm`, `findnz`, `triu`/`tril`/`kron`, `iszero`, and scalar indexing under
-`GPUArrays.@allowscalar`. Matrices can be converted between the three formats, transposed and
-added on the device, and `adapt(oneArray, A)` of a `SparseMatrixCSC` yields a `oneSparseMatrixCSC`.
-`sparse(I, J, V, [m, n]; fmt=:csc)` builds a matrix in any of the three formats from row indices,
-column indices and values that are stored in `oneVector`s, and sums the values of duplicate entries
-like `SparseArrays.sparse`.
+oneAPI.jl provides `oneSparseVector` and three matrix formats: `oneSparseMatrixCSR`,
+`oneSparseMatrixCSC` and `oneSparseMatrixCOO`. These are GPUArrays.jl's sparse arrays with `oneVector`
+storage.
+
+`oneSparseMatrixCSR(A)` converts a dense or sparse matrix, from the host or the device, to CSR
+format on the GPU. `adapt(oneArray, A)` moves a `SparseMatrixCSC` to the GPU as a
+`oneSparseMatrixCSC` with the same element and index types.
+
+`sparse(I, J, V, m, n; fmt=:csc)` builds a matrix from `oneVector`s of row indices, column indices
+and values, in any order. `fmt` is `:csr`, `:csc` or `:coo`. Repeated coordinates are combined as in
+`SparseArrays.sparse`.
+
+Buffer constructors, such as `oneSparseMatrixCSR(rowPtr, colVal, nzVal, dims)`, borrow their
+arguments. Indices must be sorted and unique within each row (CSR) or column (CSC). COO coordinates
+must be unique, and sorted by row and then by column. The GPUArrays.jl documentation has the rules on
+sharing and changing buffers.
+
+Conversions, arithmetic, reductions, norms, slices and broadcasts run on the device. Broadcasts
+that preserve zeros return a sparse array, others a dense one. Scalar indexing requires
+`GPUArrays.@allowscalar`.
 
 ```julia
 dA = oneSparseMatrixCSR(sprand(Float32, 100, 100, 0.1))
@@ -72,16 +81,35 @@ dS = dA + transpose(dA)             # sparse addition
 dT = sparse(oneVector([1, 2, 2]), oneVector([1, 1, 1]), oneVector([1f0, 2f0, 3f0]); fmt=:csr)
 ```
 
-Any element type can be stored in these matrices, but the oneMKL operations (`*`, `mul!`, the
-triangular solves, and the `sparse_*!` wrappers) require `Float32`, `Float64`, `ComplexF32` or
-`ComplexF64` values with `Int32` or `Int64` indices. The oneMKL matrix handle is created lazily
-when such an operation is first invoked; it refers to the storage vectors of the matrix, which
-therefore must not be modified in place afterwards (use `copyto!` or create a new matrix instead).
+Products use oneMKL where it supports them, with `Float32`, `Float64`, `ComplexF32` or `ComplexF64`
+values and `Int32` or `Int64` indices. Other products use GPUArrays.jl's portable kernels, including
+those with a transposed dense matrix on the right, or a dense matrix on the left.
 
-oneMKL's sparse back-end is CSR-based, and a `oneSparseMatrixCSC` is therefore handed to oneMKL as
-the CSR representation of its transpose (this requires oneMKL 2025.3 or later). As a consequence
-the triangular operations (`sparse_trmv!`, `sparse_trsv!`, `sparse_trsm!`) cannot be expressed
-for CSC matrices and throw an `ArgumentError`. Prefer CSR when you have the choice.
+oneMKL also requires pointers and indices of the same type. `oneSparseMatrixCSR` accepts buffers with
+different types, e.g. `Int64` pointers and `Int32` indices, but then returns a `GPUSparseMatrixCSR`
+that isn't a `oneSparseMatrixCSR` and uses the portable kernels.
+
+Triangular solves always use oneMKL, so they require a CSR matrix with these types. The
+`oneMKL.sparse_*!` wrappers only accept operands that oneMKL supports. For CSC matrices, they pass
+oneMKL the transpose in CSR format, which currently requires oneMKL 2025.3 or later, and
+`sparse_trmv!`, `sparse_trsv!` and `sparse_trsm!` throw an `ArgumentError`.
+
+A matrix gets a oneMKL handle on first use. You can change its values afterwards, with a broadcast
+like `A .*= 2` or through `nonzeros(A)`. After writing to its pointer or index buffers directly, call
+`GPUArrays.reset_sparse_cache!(A)`.
+
+The `oneMKL.sparse_optimize_*!` functions prepare a matrix for repeated operations, such as several
+solves with the same matrix:
+
+```julia
+dA = oneSparseMatrixCSR(sprand(Float32, 100, 100, 0.1) + 5I)
+xs = [oneArray(rand(Float32, 100)) for _ in 1:10]
+oneMKL.sparse_optimize_trsv!('U', 'N', 'N', dA)
+ys = [UpperTriangular(dA) \ x for x in xs]
+```
+
+Except for `sparse_optimize_gemm!`, these functions can make oneMKL copy the values, so call
+`GPUArrays.reset_sparse_cache!(A)` after changing those of an optimized matrix.
 
 ## FFTs
 

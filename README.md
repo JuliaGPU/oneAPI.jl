@@ -265,10 +265,8 @@ julia> x = oneArray(rand(Float32, 100));
 julia> y = dA * x;  # matrix-vector multiplication via LinearAlgebra
 ```
 
-Sparse matrices are also available in CSC (`oneSparseMatrixCSC`) and COO
-(`oneSparseMatrixCOO`) formats. Note that oneMKL's sparse back-end is CSR-based, so some
-operations — notably the triangular solves and multiplications — are unavailable for CSC
-matrices and will throw an `ArgumentError`.
+Sparse vectors (`oneSparseVector`) and matrices in CSC (`oneSparseMatrixCSC`) and COO
+(`oneSparseMatrixCOO`) formats are also available. Triangular solves require CSR.
 
 ### Writing portable code
 

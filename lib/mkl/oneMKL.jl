@@ -12,7 +12,7 @@ using ..SYCL: syclQueue_t
 using GPUArrays
 
 using LinearAlgebra
-using LinearAlgebra: checksquare, HermOrSym
+using LinearAlgebra: checksquare
 using LinearAlgebra.LAPACK: chkargsok, chklapackerror, chktrans, chkside, chkdiag, chkuplo
 
 using SparseArrays
@@ -27,7 +27,6 @@ include("utils.jl")
 include("wrappers_blas.jl")
 include("wrappers_lapack.jl")
 include("wrappers_sparse.jl")
-include("sparse_conversions.jl")
 include("linalg.jl")
 include("interfaces.jl")
 include("fft.jl")

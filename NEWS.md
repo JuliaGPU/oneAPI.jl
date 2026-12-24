@@ -11,7 +11,55 @@ corrections to unsupported behavior, or changes to support floors; those are lab
 separately below. Patch releases are listed as subsections of the minor release they
 belong to.
 
-## v2.12 (unreleased)
+## v2.13 (unreleased)
+
+oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` storage.
+
+*Technically breaking changes*:
+
+- `oneSparseMatrixCSR`, `oneSparseMatrixCSC` and `oneSparseMatrixCOO` are aliases of immutable
+  GPUArrays types. Use these names to construct a matrix from buffers: `typeof(A)` has more
+  parameters now, and can't be called with them.
+- `A.nnz` and `A.handle` are deprecated in favor of `nnz(A)` and `oneMKL.sparse_matrix_handle(A)`.
+  `nnz(A)` returns an `Int`, whatever the index type. Requesting the handle creates it if
+  necessary, and throws an error for a matrix without stored entries.
+- A matrix constructed from buffers borrows them: `unsafe_free!` frees them, and `copyto!` overwrites
+  and resizes them. Copy the matrix before changing its structure if another array uses its buffers.
+- Indices must be sorted and unique within each row (CSR) or column (CSC). COO coordinates must be
+  unique, and sorted by row and then by column. The constructors don't check this. For other
+  coordinates, use `sparse(I, J, V, m, n; fmt=:coo)`.
+- The pointer vector of a CSR or CSC matrix must have one more entry than the matrix has rows or
+  columns. An empty one, for a matrix without stored entries, is deprecated.
+- `sparse(I, J, V, m)` is no longer supported: specify both dimensions, or neither.
+- Constructing a matrix from one in the same format, like `oneSparseMatrixCSR(A)` of a CSR matrix,
+  returns a copy.
+- `adapt(Array, A)` keeps the format of CSR and COO matrices. Use `SparseMatrixCSC(A)` to convert.
+- `similar(A, T, (n,))` returns a sparse vector, like SparseArrays, and slices such as `A[:, 1:2]`
+  are sparse.
+- Kernels receive GPUArrays' sparse types with device buffers, instead of
+  `GPUArrays.GPUSparseDeviceMatrix*`.
+
+*New features*:
+
+- Sparse vectors (`oneSparseVector`), and in-place broadcasts, sparse slices, concatenation, `dot`,
+  `diag`, `spdiagm` and `exp` of sparse arrays.
+- Products with COO matrices, `Diagonal`s, dense matrices on the left, and element types that
+  oneMKL does not support.
+
+*Bug fixes*:
+
+- Products of a transposed CSR matrix, or an untransposed CSC matrix, with a dense matrix used the
+  old values after an in-place update.
+- Products with a transposed dense matrix, like `A * B'`, and triangular solves with a transposed
+  or adjoint `oneSparseMatrixCSR` and multiple right-hand sides could abort the process.
+- Triangular solves with the adjoint of a complex `oneSparseMatrixCSR` gave wrong results.
+- Sparse products did not wait for pending writes to the matrix by other tasks, and could crash
+  when another task discarded the oneMKL handle of the matrix.
+- Products with the adjoint of a complex `oneSparseMatrixCSC` temporarily conjugated the dense
+  operand in place, which gave wrong results in other tasks that used it.
+- The oneMKL sparse wrappers ignored error codes returned by the support library.
+
+## v2.12 (December 2026)
 
 *New features*:
 
