@@ -47,26 +47,43 @@ Standard math functions from Julia's `Base` are supported within kernels (e.g., 
 ## [Experimental sub-group matrix multiply-accumulate](@id subgroup-matrix)
 
 On Intel Data Center GPU Max, a sub-group can use the matrix engines (XMX) to compute
-`C + A * B` in one instruction. The supported shape `(M, N, K) = (8, 16, 16)` takes an
-8×16 `Float16` matrix A, a 16×16 `Float16` matrix B and an 8×16 `Float32` matrix C.
+`C + A * B` in one instruction, for an M×K matrix A, a K×16 matrix B and an M×16 matrix C.
 Kernels handle larger products by splitting them into these shapes.
 
-Query `oneAPI.subgroup_matrix_shapes(device(), Float16, Float32)` on the host. If it
+Query `oneAPI.subgroup_matrix_shapes(device(), TA, TC)` on the host for the shapes
+`(M, N, K)` with inputs of type `TA` and an accumulator of type `TC`, largest first. If it
 returns `()`, use another implementation. Otherwise, request the instruction's width N
 with `@oneapi sub_group_size=16`. All 16 lanes must execute the call together. Omitting
 the width or requesting another width causes a compilation error with the default
-extensions. KernelInterface 0.4 fixes the width to the backend's preference, which may
-differ from 16.
+extensions. Kernels constructed through KernelInterface have to request the width too
+(`sub_group_size = 16`); by default, they are compiled for the first of
+`KI.sub_group_sizes`.
 
-In `oneAPI.sub_group_f16_f16_matrix_mad_k16(a, b, c)`, lane `l = get_sub_group_local_id()`
-(from 1 to 16) supplies and receives column `l` of each matrix.
+Each combination of input types has its own function, named after the OpenCL built-in it
+corresponds to. M is 8, 4, 2 or 1 for all of them:
 
-| Argument | Type | Element `i` of lane `l` |
-|:---------|:-----|:------------------------|
-| `a` | `NTuple{8, VecElement{Int16}}` | the bits of `A[i, l]` |
-| `b` | `NTuple{8, VecElement{Int32}}` | the bits of `B[2i-1, l]` in the low and of `B[2i, l]` in the high 16 bits |
-| `c` | `NTuple{8, VecElement{Float32}}` | `C[i, l]` |
-| result | `NTuple{8, VecElement{Float32}}` | `(C + A * B)[i, l]` |
+| Inputs `TA` | Accumulator `TC` | K | Function |
+|:------------|:-----------------|:--|:---------|
+| `Float16` | `Float32` or `Float16` | 16 | `oneAPI.sub_group_f16_f16_matrix_mad_k16` |
+| `BFloat16` | `Float32` or `BFloat16` | 16 | `oneAPI.sub_group_bf16_bf16_matrix_mad_k16` |
+| `Int8` | `Int32` | 32 | `oneAPI.sub_group_i8_i8_matrix_mad_k32` |
+| `UInt8` | `Int32` | 32 | `oneAPI.sub_group_u8_u8_matrix_mad_k32` |
+
+In a call `f(a, b, c)`, lane `l = get_sub_group_local_id()` (from 1 to 16) supplies
+column `l` of B and C, and receives column `l` of the result. Of A, it supplies column
+`l` for 16-bit inputs, and columns `2l-1` and `2l` for 8-bit inputs. Registers pack
+several inputs, the first in the lowest bits. `V{n, T}` stands for
+`NTuple{n, VecElement{T}}`, or `T` itself when `n` is 1:
+
+| Argument | 16-bit inputs | 8-bit inputs | Element `i` of lane `l` |
+|:---------|:--------------|:-------------|:------------------------|
+| `a` | `V{M, Int16}` | `V{M, Int16}` or `V{M, UInt16}` | `A[i, l]`, or for 8-bit inputs `A[i, 2l-1]` and `A[i, 2l]` |
+| `b` | `V{8, Int32}` | `V{8, Int32}` or `V{8, UInt32}` | `B[2i-1, l]` and `B[2i, l]`, or for 8-bit inputs `B[4i-3, l]` to `B[4i, l]` |
+| `c` | `V{M, TC}`, or `V{M, Int16}` for `BFloat16` | `V{M, Int32}` | `C[i, l]` |
+| result | like `c` | like `c` | `(C + A * B)[i, l]` |
+
+Floating-point inputs, and a `BFloat16` accumulator, are passed as their bits. `UInt8`
+inputs use the unsigned registers.
 
 The following kernel uses a single sub-group with inputs and output in global memory.
 
@@ -99,7 +116,7 @@ else
 end
 ```
 
-This operation requires graphics IP 12.60 on Linux, a sub-group width of 16 and
+These operations require graphics IP 12.60 on Linux, a sub-group width of 16 and
 NEO build 33578 or newer. Both the bundled driver and [system libraries](@ref "Using System Libraries (Advanced)")
 are supported. Setting `ONEAPI_LTS=1` disables the operation.
 
@@ -108,8 +125,13 @@ Max 1550. The shape query checks the driver build but cannot check which compile
 a system installation pairs with it. An incompatible compiler can terminate the
 process when building a kernel. Arc GPUs use a different instruction width.
 The order and precision of floating-point operations are implementation-defined.
+The query only reports `BFloat16` shapes on Julia 1.11 and newer, which define
+`Core.BFloat16`.
 
 ```@docs
 oneAPI.subgroup_matrix_shapes
 oneAPI.sub_group_f16_f16_matrix_mad_k16
+oneAPI.sub_group_bf16_bf16_matrix_mad_k16
+oneAPI.sub_group_i8_i8_matrix_mad_k32
+oneAPI.sub_group_u8_u8_matrix_mad_k32
 ```
