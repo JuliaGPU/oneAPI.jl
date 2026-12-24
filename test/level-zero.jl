@@ -375,26 +375,53 @@ free(buf)
 # is freed again. this submits work that waits on an event signaled afterwards, which the
 # ONEAPI_SYNC_EACH_SUBMISSION workaround would deadlock.
 if !oneL0.LTS[]
-    queue = ZeCommandQueue(ctx, dev)
-    event = ZeEventPool(ctx, 1)[1]
-    pattern = host_alloc(ctx, 1)
-    # NEO keeps memory of up to 256 MiB for reuse, whose address then remains valid
-    buf = device_alloc(ctx, dev, 2^28 + 1)
-    oneL0.sync_each_submission(false) do
-        execute!(queue) do list
-            append_wait!(list, event)
-            append_fill!(list, pointer(buf), convert(Ptr{Cvoid}, pattern), 1, 1024)
+    script = raw"""
+        using Test, oneAPI, oneAPI.oneL0
+        @testset "deferred frees" begin
+            ctx, dev = context(), device()
+            queue = ZeCommandQueue(ctx, dev)
+            event = ZeEventPool(ctx, 1)[1]
+            pattern = host_alloc(ctx, 1)
+            if parse(Int, get(ENV, "EnableHostUsmAllocationPool", "0")) > 0
+                # memory from a pool has the ID of the pool's allocation
+                probe = host_alloc(ctx, 64)
+                @test properties(probe).id == properties(pattern).id
+                free(probe)
+            end
+            # NEO keeps memory of up to 256 MiB for reuse, whose address then remains valid
+            buf = device_alloc(ctx, dev, 2^28 + 1)
+            oneL0.sync_each_submission(false) do
+                execute!(queue) do list
+                    append_wait!(list, event)
+                    append_fill!(list, pointer(buf), convert(Ptr{Cvoid}, pattern), 1, 1024)
+                end
+            end
+            free(buf; policy=oneL0.ZE_DRIVER_MEMORY_FREE_POLICY_EXT_FLAG_DEFER_FREE)
+            oneL0.sweep_deferred_frees()    # doesn't wait for the GPU
+            @test properties(buf).type == oneL0.ZE_MEMORY_TYPE_DEVICE
+            signal(event)
+            synchronize(queue)
+            @test properties(buf).type == oneL0.ZE_MEMORY_TYPE_DEVICE
+            oneL0.sweep_deferred_frees()
+            @test properties(buf).type == oneL0.ZE_MEMORY_TYPE_UNKNOWN
+            free(pattern)
         end
-    end
-    free(buf; policy=oneL0.ZE_DRIVER_MEMORY_FREE_POLICY_EXT_FLAG_DEFER_FREE)
-    oneL0.sweep_deferred_frees()    # doesn't wait for the GPU
-    @test properties(buf).type == oneL0.ZE_MEMORY_TYPE_DEVICE
-    signal(event)
-    synchronize(queue)
-    @test properties(buf).type == oneL0.ZE_MEMORY_TYPE_DEVICE
-    oneL0.sweep_deferred_frees()
-    @test properties(buf).type == oneL0.ZE_MEMORY_TYPE_UNKNOWN
-    free(pattern)
+    """
+    include_string(Module(), script)
+
+    # Xe2 and newer GPUs serve small allocations from pools, and freeing memory from a pool
+    # doesn't release deferred frees. they also keep freed memory for reuse. enable both,
+    # which other GPUs only do with NEO's debug keys. (the child doesn't need coverage,
+    # which on Julia 1.10 also disables package images and makes it compile oneAPI.jl)
+    cmd = `$(Base.julia_cmd()) --code-coverage=none --pkgimages=yes
+           --project=$(Base.active_project()) -e $script`
+    cmd = addenv(cmd, "NEOReadDebugKeys" => "1",
+                 "EnableHostUsmAllocationPool" => "2", "EnableDeviceUsmAllocationPool" => "2",
+                 "ExperimentalEnableHostAllocationCache" => "2",
+                 "ExperimentalEnableDeviceAllocationCache" => "8")
+    # these keys and pools are specific to the NEO release we ship
+    own_driver = oneL0.jll_igc_version[] !== nothing
+    @test success(pipeline(cmd, stdout=stdout, stderr=stderr)) skip=!own_driver
 end
 
 end
