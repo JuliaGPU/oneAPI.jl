@@ -597,3 +597,9 @@ loaded, warned = run_direct_submission(true)
 @test loaded && warned
 
 end
+
+@testset "inference" begin
+    # `@inferred` would compare with the concrete type of the result, which has a length
+    T = only(Base.return_types(d -> oneL0.compute_properties(d).subGroupSizes, (typeof(dev),)))
+    @test T !== Union{} && T <: Tuple{Vararg{Int}}
+end

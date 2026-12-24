@@ -63,7 +63,7 @@ Have the driver release memory that was freed with the `DEFER_FREE` policy and t
 GPU is done with, by freeing memory again. Best effort: this does not wait for the GPU.
 """
 function sweep_deferred_frees()
-    ctx = (@atomic deferred_frees.context).value
+    ctx = (@atomic deferred_frees.context).value::Union{Nothing,ZeContext}
     ctx === nothing && return
     # unchecked, as running out of memory here should not reclaim memory again
     ptr_ref = Ref{Ptr{Cvoid}}()

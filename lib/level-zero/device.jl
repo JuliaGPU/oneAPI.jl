@@ -66,7 +66,7 @@ function properties(dev::ZeDevice)
         timestampValidBits=Int(props.timestampValidBits),
         kernelTimestampValidBits=Int(props.kernelTimestampValidBits),
         uuid=Base.UUID(reinterpret(UInt128, [props.uuid.id...])[1]),
-        name=String(UInt8[props.name[1:findfirst(isequal(0), props.name)-1]...]),
+        name=String(reinterpret(UInt8, collect(props.name))[1:findfirst(isequal(0), props.name)-1]),
     )
 end
 
@@ -84,7 +84,7 @@ function compute_properties(dev::ZeDevice)
         maxGroupCountY=Int(props.maxGroupCountY),
         maxGroupCountZ=Int(props.maxGroupCountZ),
         maxSharedLocalMemory=Int(props.maxSharedLocalMemory),
-        subGroupSizes=Int.(props.subGroupSizes[1:props.numSubGroupSizes]),
+        subGroupSizes=ntuple(i -> Int(props.subGroupSizes[i]), props.numSubGroupSizes),
     )
 end
 
