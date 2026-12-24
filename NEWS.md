@@ -11,7 +11,7 @@ corrections to unsupported behavior, or changes to support floors; those are lab
 separately below. Patch releases are listed as subsections of the minor release they
 belong to.
 
-## v2.12 (unreleased)
+## v2.12 (December 2026)
 
 *New features*:
 
@@ -41,6 +41,15 @@ belong to.
   `A' / α`, indexed the matrix element by element. It now runs on the device.
 - `droptol!` on oneMKL sparse matrices no longer fails to compile on devices without
   `Float64` support when the tolerance is a `Float64`.
+
+### v2.12.1 (unreleased)
+
+*Bug fixes*:
+
+- oneMKL calls no longer abort the process on Xe2 and newer GPUs, such as Battlemage and
+  Lunar Lake. `global_queue` now returns a `ZeImmediateCommandList` instead of a
+  `ZeCommandQueue`, so it can no longer be passed to `@oneapi queue=...`; use
+  `global_stream` there ([#844](https://github.com/JuliaGPU/oneAPI.jl/pull/844)).
 
 ## v2.11 (December 2026)
 

@@ -109,7 +109,7 @@ then faults on the GPU, which bans the kernel context — after which *every* la
 fails with `ZE_RESULT_ERROR_UNKNOWN`.
 
 On LTS, oneAPI.jl keeps a registry of the streams in use — each task's immediate command
-list plus its companion command queue for oneMKL work — and drains those that could
+list plus its companion queue for oneMKL work — and drains those that could
 reference a buffer before freeing it. Lists and queues are likewise drained before being
 destroyed; one still busy after 10 s is deliberately leaked, since destroying it would
 trigger the very fault the drain prevents. The visible cost is that a GC-driven free can
