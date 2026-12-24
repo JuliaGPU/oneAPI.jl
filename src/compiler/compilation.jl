@@ -273,54 +273,79 @@ Return the shapes of sub-group matrix multiply-accumulate instructions on `dev`.
 
 The result is a tuple of `(M, N, K)` shapes that kernels on device `dev` can use with this
 version of oneAPI.jl and the selected driver, for inputs of element type `TA` and an
-accumulator of element type `TC`. It is empty when there are none, in which case kernels
-have to use another implementation.
+accumulator of element type `TC`, in order of preference. It is empty when there are none,
+in which case kernels have to use another implementation.
 
 A shape describes a single instruction executed by one sub-group, not a work-group tile.
 `N` is the sub-group width it runs at: a kernel using a shape has to be launched with
 `sub_group_size = N`.
 
-Currently, the only shape is `(8, 16, 16)`, for `Float16` inputs with `Float32`
-accumulation (see [`oneAPI.sub_group_f16_f16_matrix_mad_k16`](@ref)), on Data Center GPU
-Max devices on Linux with NEO build 33578 or newer and `ONEAPI_LTS` disabled.
+On Data Center GPU Max devices on Linux with NEO build 33578 or newer and `ONEAPI_LTS`
+disabled, `M` is 8, 4, 2 or 1 and `N` is 16 for these types:
+
+| `TA`               | `TC`                          | `K` | function                                       |
+|:-------------------|:------------------------------|:----|:-----------------------------------------------|
+| `Float16`          | `Float32` or `Float16`        | 16  | [`oneAPI.sub_group_f16_f16_matrix_mad_k16`](@ref)   |
+| `Core.BFloat16`    | `Float32` or `Core.BFloat16`  | 16  | [`oneAPI.sub_group_bf16_bf16_matrix_mad_k16`](@ref) |
+| `Int8`             | `Int32`                       | 32  | [`oneAPI.sub_group_i8_i8_matrix_mad_k32`](@ref)     |
+| `UInt8`            | `Int32`                       | 32  | [`oneAPI.sub_group_u8_u8_matrix_mad_k32`](@ref)     |
+
+`Core.BFloat16` is only defined on Julia 1.11 and newer.
 
 !!! warning
     This function is experimental, and may change or be removed in a minor release.
 """
 function subgroup_matrix_shapes(dev, ::Type{TA}, ::Type{TC}) where {TA, TC}
-    (TA, TC) == (Float16, Float32) || return ()
-    return _subgroup_matrix_shapes(dev)
+    _subgroup_matrix_k(TA, TC) === nothing && return ()
+    return _subgroup_matrix_shapes(_subgroup_matrix_widths(dev), TA, TC)
+end
+function _subgroup_matrix_shapes(widths, TA, TC)
+    K = _subgroup_matrix_k(TA, TC)
+    K === nothing && return ()
+    return Tuple((M, N, K) for N in widths for M in _MATRIX_ROWS)
 end
 
-# The Float16 to Float32 shapes of the SPV_INTEL_subgroup_matrix_multiply_accumulate
-# instruction, which both `subgroup_matrix_shapes` and `_compiler_config` go by.
+# The K of the instruction for inputs of type TA and an accumulator of type TC, or `nothing`
+# if no form of it takes those types (cf. `_MATRIX_FORMS`).
+_subgroup_matrix_k(::Type, ::Type) = nothing
+_subgroup_matrix_k(::Type{Float16}, ::Type{Float32}) = 16
+_subgroup_matrix_k(::Type{Float16}, ::Type{Float16}) = 16
+_subgroup_matrix_k(::Type{Int8}, ::Type{Int32}) = 32
+_subgroup_matrix_k(::Type{UInt8}, ::Type{Int32}) = 32
+@static if isdefined(Core, :BFloat16)
+    _subgroup_matrix_k(::Type{Core.BFloat16}, ::Type{Float32}) = 16
+    _subgroup_matrix_k(::Type{Core.BFloat16}, ::Type{Core.BFloat16}) = 16
+end
+
+# The sub-group widths N at which kernels can use the instruction (in all of its forms),
+# which both `subgroup_matrix_shapes` and `_compiler_config` go by.
 #
 # Level Zero doesn't report the supported shapes, and probing can terminate the
 # process in IGC (intel/intel-graphics-compiler#452). Arc offers SIMD16 and DPAS,
-# for example, but only supports the SIMD8 form. Restrict this form to Xe-HPC.
+# for example, but only supports the SIMD8 forms. Restrict the instruction to Xe-HPC.
 #
 # The oldest reported working stack is a Max 1550 with system NEO 25.18.33578
-# and IGC 2.11.37 (JuliaGPU/oneAPI.jl#815). Level Zero reports the NEO build
+# and IGC 2.11.37 (JuliaGPU/oneAPI.jl#815, #848). Level Zero reports the NEO build
 # as the patch version of the driver. It doesn't identify the paired IGC.
-function _subgroup_matrix_shapes(lts::Bool, ip, driver::VersionNumber, sub_group_sizes)
+function _subgroup_matrix_widths(lts::Bool, ip, driver::VersionNumber, sub_group_sizes)
     (lts || ip === nothing) && return ()
     (Int(ip >> 22), Int((ip >> 14) & 0xff)) == (12, 60) || return ()
     driver.patch >= 33578 || return ()
     16 in sub_group_sizes || return ()
-    return ((8, 16, 16),)
+    return (16,)
 end
-function _subgroup_matrix_shapes(dev, sub_group_sizes=nothing)
+function _subgroup_matrix_widths(dev, sub_group_sizes=nothing)
     Sys.islinux() || return ()
     sizes = @something(sub_group_sizes, oneL0.compute_properties(dev).subGroupSizes)
-    return _subgroup_matrix_shapes(oneL0.LTS[], oneL0.ip_version(dev),
+    return _subgroup_matrix_widths(oneL0.LTS[], oneL0.ip_version(dev),
                                    oneL0.properties(dev.driver).driverVersion, sizes)
 end
 
-# The instruction's N is the sub-group width, so only allow it in kernels that requested the
-# width of a shape: elsewhere, using it fails to compile instead of producing a module that
-# IGC may reject or miscompile.
-function _subgroup_matrix_extension!(extensions, shapes, sub_group_size)
-    if sub_group_size !== nothing && any(shape -> shape[2] == sub_group_size, shapes)
+# The instruction's N is the sub-group width, so only allow it in kernels that requested
+# such a width: elsewhere, using it fails to compile instead of producing a module that IGC
+# may reject or miscompile.
+function _subgroup_matrix_extension!(extensions, widths, sub_group_size)
+    if sub_group_size !== nothing && sub_group_size in widths
         push!(extensions, "SPV_INTEL_subgroup_matrix_multiply_accumulate")
     end
     return extensions
@@ -390,7 +415,7 @@ end
             push!(extensions, "SPV_KHR_bfloat16")
         end
         if sub_group_size !== nothing
-            _subgroup_matrix_extension!(extensions, _subgroup_matrix_shapes(dev, sizes),
+            _subgroup_matrix_extension!(extensions, _subgroup_matrix_widths(dev, sizes),
                                         sub_group_size)
         end
     end
