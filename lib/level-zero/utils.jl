@@ -11,17 +11,29 @@ const SCRATCH_HEDGE_COUNT = Threads.Atomic{Int}(0)
 
 # Registered callbacks invoked during memory reclamation (e.g., flushing deferred MKL
 # sparse handle releases).  Extensions like oneMKL can register cleanup functions here
-# so they run when Level Zero reports OOM or when proactive GC fires.
-const _reclaim_callbacks = Function[]
+# so they run when Level Zero reports OOM or when proactive GC fires.  They do so on first
+# use, as C function pointers, so that trimmed programs only contain the ones they need.
+const _reclaim_callbacks = Ptr{Cvoid}[]
+const _reclaim_callbacks_lock = Threads.SpinLock()  # used by finalizers, which can't yield
 
-function register_reclaim_callback!(f::Function)
-    return push!(_reclaim_callbacks, f)
+function register_reclaim_callback!(f::Ptr{Cvoid})
+    Base.@lock _reclaim_callbacks_lock begin
+        f in _reclaim_callbacks || push!(_reclaim_callbacks, f)
+    end
+    return
 end
 
+export trim_pools!
+function trim_pools! end    # defined in src/pool.jl
+
 function _run_reclaim_callbacks()
-    for cb in _reclaim_callbacks
+    try
+        trim_pools!()
+    catch
+    end
+    for cb in Base.@lock(_reclaim_callbacks_lock, copy(_reclaim_callbacks))
         try
-            cb()
+            @ccall $cb()::Cvoid
         catch
         end
     end

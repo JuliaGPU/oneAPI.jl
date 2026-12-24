@@ -603,3 +603,18 @@ end
     T = only(Base.return_types(d -> oneL0.compute_properties(d).subGroupSizes, (typeof(dev),)))
     @test T !== Union{} && T <: Tuple{Vararg{Int}}
 end
+
+const reclaim_count = Ref(0)
+count_reclaim() = (reclaim_count[] += 1; nothing)
+
+@testset "reclaim callbacks" begin
+    cb = @cfunction(count_reclaim, Cvoid, ())
+    oneL0.register_reclaim_callback!(cb)
+    oneL0.register_reclaim_callback!(cb)    # only registered once
+    try
+        oneL0._run_reclaim_callbacks()
+        @test reclaim_count[] == 1
+    finally
+        filter!(!=(cb), oneL0._reclaim_callbacks)
+    end
+end

@@ -200,7 +200,8 @@ end
     end)(dX, gpu(rand(Float32, 64, 8)))
     GC.gc(true)
     @test length(FFTm.deferred_descriptors) >= 30
-    FFTm.flush_deferred_dft_releases()
+    # reclaiming memory destroys them too
+    oneAPI.oneL0._run_reclaim_callbacks()
     @test isempty(FFTm.deferred_descriptors)
 
     # inverse plans share the descriptor, and keep it alive without the forward plan

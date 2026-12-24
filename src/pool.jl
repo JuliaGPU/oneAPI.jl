@@ -278,7 +278,7 @@ function pool_free(managed::Managed{oneL0.DeviceBuffer})
 end
 
 # Free slabs none of whose chunks are in use. Also run when the driver runs out of memory.
-function trim_pools!()
+function oneL0.trim_pools!()
     slabs = with_pool_lock() do
         empty = Slab[]
         for pool in values(pools)
@@ -297,7 +297,6 @@ function trim_pools!()
     foreach(slab -> release(slab.buf), slabs)
     return
 end
-oneL0.register_reclaim_callback!(trim_pools!)
 
 function release(buf::oneL0.AbstractBuffer)
     sizeof(buf) == 0 && return

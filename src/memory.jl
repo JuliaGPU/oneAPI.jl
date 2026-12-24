@@ -133,42 +133,64 @@ function maybe_synchronize(managed::Managed)
     @lock managed.lock synchronize_owner!(managed)
 end
 
+# all concrete types, to use as element types of vectors: trimming requires calls on the
+# elements to be static
+const AnyManaged = Union{Managed{oneL0.DeviceBuffer}, Managed{oneL0.HostBuffer},
+                         Managed{oneL0.SharedBuffer}}
+const AnyDataRef = Union{DataRef{Managed{oneL0.DeviceBuffer}},
+                         DataRef{Managed{oneL0.HostBuffer}},
+                         DataRef{Managed{oneL0.SharedBuffer}}}
+
 # lock the given allocations in a stable order, avoiding deadlocks between tasks that
-# submit operations involving the same allocations. not specialized on `f`, which is a
-# different closure for every operation, e.g. for every kernel that is launched.
-Base.@nospecializeinfer function with_managed_locks(@nospecialize(f),
-                                                  managed::Vector{Managed})
-    locked = sort!(unique!(managed); by=objectid)
+# submit operations involving the same allocations. removes duplicates from `managed`.
+@noinline function lock_managed!(managed::Vector{AnyManaged})
+    # by their ids, as comparing elements of a union type dispatches dynamically
+    unique!(objectid, managed)
+    permute!(managed, sortperm(map(objectid, managed)))
+
     nlocked = 0
-    ret = try
-        for m in locked
+    try
+        for m in managed
             lock(m.lock)
             nlocked += 1
         end
-        f()
-    finally
-        for i in nlocked:-1:1
-            unlock(locked[i].lock)
+    catch
+        unlock_managed!(managed, nlocked)
+        rethrow()
+    end
+    return
+end
+@noinline function unlock_managed!(managed::Vector{AnyManaged}, n::Int=length(managed))
+    for i in n:-1:1
+        unlock(managed[i].lock)
+    end
+    return
+end
+
+# evaluate `ex` with `managed` locked. a macro, as a function would have to specialize on, or
+# dispatch to, a different closure for every operation (e.g. every kernel that is launched).
+macro with_managed_locks(managed, ex)
+    quote
+        managed = $(esc(managed))
+        lock_managed!(managed)
+        try
+            $(esc(ex))
+        finally
+            unlock_managed!(managed)
         end
     end
-    return ret
 end
 
 # submit an operation using the memory of `managed` to `owner`, as a single transaction
-Base.@nospecializeinfer with_ownership(@nospecialize(f),
-                                       owner::Union{oneStream, ZeCommandQueue},
-                                       managed::Vector{Managed}) =
-    with_managed_locks(OwnershipTransfer(f, owner, managed), managed)
-
-# (a struct rather than a closure, whose type would depend on that of `f`)
-struct OwnershipTransfer
-    f::Any
-    owner::Union{oneStream, ZeCommandQueue}
-    managed::Vector{Managed}
-end
-function (t::OwnershipTransfer)()
-    for m in t.managed
-        take_ownership!(m, t.owner)
+macro with_ownership(owner, managed, ex)
+    quote
+        owner = $(esc(owner))
+        managed = $(esc(managed))
+        @with_managed_locks managed begin
+            for m in managed
+                take_ownership!(m, owner)
+            end
+            $(esc(ex))
+        end
     end
-    t.f()
 end

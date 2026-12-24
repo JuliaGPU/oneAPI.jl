@@ -2523,3 +2523,12 @@ end
     @test_throws PosDefException cholesky(Hermitian(oneArray(D), :L))
     @test !issuccess(cholesky(Hermitian(oneArray(D), :L); check = false))
 end
+
+@testset "reclaiming sparse matrix handles" begin
+    A = oneSparseMatrixCSR(sparse(Float32[1 2; 0 3]))
+    handle = oneMKL.sparse_matrix_handle(A)     # created on first use
+    finalize(A)
+    @test handle in oneMKL._deferred_sparse_handles
+    oneL0._run_reclaim_callbacks()
+    @test isempty(oneMKL._deferred_sparse_handles)
+end

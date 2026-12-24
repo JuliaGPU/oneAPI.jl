@@ -115,7 +115,7 @@ end
     # kernels with new signatures shouldn't compile that again
     shared = (oneAPI.zefunction_link, oneAPI.launch_kernel, oneL0.set_argument_value!,
               oneAPI.KernelLinker(Nothing, Tuple{}, (;)), oneAPI.link_with_budget,
-              oneAPI.with_managed_locks, oneAPI.with_ownership)
+              oneAPI.lock_managed!, oneAPI.unlock_managed!, oneAPI.take_ownership!)
     # only count compiled specializations: Julia 1.15 also creates method instances,
     # without code, for the argument types of calls to `@nospecialize` methods
     nspecializations() =

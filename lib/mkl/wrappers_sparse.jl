@@ -6,12 +6,6 @@
 const _deferred_sparse_handles = Vector{matrix_handle_t}()
 const _deferred_sparse_handles_lock = ReentrantLock()
 
-function _defer_release(handle::matrix_handle_t)
-    return lock(_deferred_sparse_handles_lock) do
-        push!(_deferred_sparse_handles, handle)
-    end
-end
-
 function sparse_release_matrix_handle(A::oneAbstractSparseMatrix)
     handle = A.handle
     handle === nothing || _defer_release(handle)
@@ -40,6 +34,14 @@ function flush_deferred_sparse_releases()
         end
     end
     return synchronize(queue)
+end
+
+function _defer_release(handle::matrix_handle_t)
+    # handles hold memory in oneMKL
+    oneL0.register_reclaim_callback!(@cfunction(flush_deferred_sparse_releases, Cvoid, ()))
+    return lock(_deferred_sparse_handles_lock) do
+        push!(_deferred_sparse_handles, handle)
+    end
 end
 
 # The CSC setters are exported by the support library unconditionally, but compile to
