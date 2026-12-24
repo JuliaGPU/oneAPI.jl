@@ -4,7 +4,7 @@ export @oneapi, zefunction, kernel_convert
 ## high-level @oneapi interface
 
 const MACRO_KWARGS = [:launch]
-const COMPILER_KWARGS = [:kernel, :name, :always_inline, :atomics, :sub_group_size, :debug_level]
+const COMPILER_KWARGS = [:kernel, :name, :always_inline, :atomics, :sub_group_size, :register_file, :debug_level]
 const LAUNCH_KWARGS = [:groups, :items, :queue]
 
 """
@@ -36,6 +36,11 @@ launches the kernel on the GPU.
 - `sub_group_size::Union{Int,Nothing}=nothing`: The sub-group size the kernel has to be
   compiled for, one of the device's `oneL0.compute_properties(dev).subGroupSizes`. By
   default, the compiler chooses one.
+- `register_file::Symbol=:default`: `:large` gives each hardware thread 256 registers instead
+  of 128, which can avoid register spills, but halves the number of threads that fit on the
+  device and can lower the maximum work-group size. `:auto` lets the driver's compiler choose
+  per kernel. Arc (Xe-HPG), Data Center GPU Max (Xe-HPC) and newer devices support `:large`;
+  older ones ignore it. Devices before the Data Center GPU Max treat `:auto` as `:default`.
 - `debug_level::Int`: How much to report about exceptions thrown by the kernel (see
   [`KernelException`](@ref)). Defaults to Julia's debug level (the `-g` option).
 
@@ -427,7 +432,8 @@ function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
         end
         if fun === nothing
             fun = link_kernel(res.image::Vector{UInt8}, res.entry::String,
-                              res.relocations, res.exception_sites, ctx, dev; log)
+                              res.relocations, res.exception_sites, ctx, dev; log,
+                              build_flags=register_file_flags[config.params.register_file])
             # Don't cache session-local kernel handles while precompiling: the results
             # struct is serialized into the package image along with its CodeInstance,
             # and the handles would come back dangling.
