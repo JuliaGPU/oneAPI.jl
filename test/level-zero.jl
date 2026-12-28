@@ -420,7 +420,7 @@ if !oneL0.LTS[]
                  "ExperimentalEnableHostAllocationCache" => "2",
                  "ExperimentalEnableDeviceAllocationCache" => "8")
     # these keys and pools are specific to the NEO release we ship
-    own_driver = oneL0.jll_igc_version[] !== nothing
+    own_driver = oneL0.jll_igc_version() !== nothing
     @test success(pipeline(cmd, stdout=stdout, stderr=stderr)) skip=!own_driver
 end
 
