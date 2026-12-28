@@ -644,4 +644,20 @@ count_reclaim() = (reclaim_count[] += 1; nothing)
     finally
         filter!(entry -> first(entry) !== count_reclaim, oneL0._reclaim_callbacks)
     end
+
+    # errors are reported, and don't keep other callbacks from being called. (in a subprocess,
+    # as the report can't be captured in this one)
+    script = """
+        using oneAPI
+        using oneAPI: oneL0
+        oneL0.register_reclaim_callback!(() -> error("reclaiming failed"))
+        oneL0.register_reclaim_callback!(() -> println("still called"))
+        oneL0._run_reclaim_callbacks()
+    """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+    err = IOBuffer()
+    @test read(pipeline(cmd; stderr=err), String) == "still called\n"
+    err = String(take!(err))
+    @test occursin("Error while reclaiming memory", err)
+    @test occursin("reclaiming failed", err)
 end

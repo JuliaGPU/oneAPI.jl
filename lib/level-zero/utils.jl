@@ -36,16 +36,22 @@ function trim_pools! end    # defined in src/pool.jl
 function _run_reclaim_callbacks()
     try
         trim_pools!()
-    catch
+    catch err
+        report_reclaim_error(err)
     end
     for (_, cb) in Base.@lock(_reclaim_callbacks_lock, copy(_reclaim_callbacks))
         try
             cb()
-        catch
+        catch err
+            report_reclaim_error(err)
         end
     end
     return
 end
+
+# (this can be called from a finalizer, which can't use the logging system)
+report_reclaim_error(@nospecialize(err)) =
+    Base.showerror_nostdio(err, "WARNING: Error while reclaiming memory")
 
 function retry_reclaim(f, isfailed)
     ret = f()
