@@ -48,6 +48,8 @@ oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` sto
 
 *Bug fixes*:
 
+- On Xe2 and newer GPUs, the memory of collected arrays wasn't released when oneAPI.jl
+  reclaimed memory, only once other memory was freed later.
 - Products of a transposed CSR matrix, or an untransposed CSC matrix, with a dense matrix used the
   old values after an in-place update.
 - Products with a transposed dense matrix, like `A * B'`, and triangular solves with a transposed
@@ -96,8 +98,6 @@ oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` sto
   `A' / α`, indexed the matrix element by element. It now runs on the device.
 - `droptol!` on oneMKL sparse matrices no longer fails to compile on devices without
   `Float64` support when the tolerance is a `Float64`.
-- On Xe2 and newer GPUs, the memory of collected arrays wasn't released when oneAPI.jl
-  reclaimed memory, only once other memory was freed later.
 
 ## v2.11 (December 2026)
 
