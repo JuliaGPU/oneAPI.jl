@@ -68,10 +68,12 @@ oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` sto
   working with the Linux binaries, without additional Linux GPU driver packages or a custom
   kernel, but WDDM memory-manager aborts have been reported there.
 - Experimental support for the matrix engines of Data Center GPU Max devices: kernels
-  launched with `@oneapi sub_group_size=16` can use
-  `oneAPI.sub_group_f16_f16_matrix_mad_k16`, a sub-group matrix multiply-accumulate of
-  `Float16` inputs into `Float32`, where `oneAPI.subgroup_matrix_shapes` reports it as
-  supported.
+  launched with `@oneapi sub_group_size=16` can use sub-group matrix multiply-accumulate
+  instructions for `Float16` and `BFloat16` inputs into `Float32` or the input type, and
+  `Int8` and `UInt8` inputs into `Int32` (`oneAPI.sub_group_f16_f16_matrix_mad_k16`,
+  `oneAPI.sub_group_bf16_bf16_matrix_mad_k16`, `oneAPI.sub_group_i8_i8_matrix_mad_k32` and
+  `oneAPI.sub_group_u8_u8_matrix_mad_k32`), where `oneAPI.subgroup_matrix_shapes` reports
+  them as supported.
 - `@oneapi register_file=:large` compiles a kernel for 256 registers per hardware thread
   instead of 128, on Arc, Data Center GPU Max and newer devices. This avoids register spills
   in kernels with many live values, at the cost of half the threads per execution unit, so
