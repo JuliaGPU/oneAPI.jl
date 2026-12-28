@@ -12,18 +12,20 @@ const SCRATCH_HEDGE_COUNT = Threads.Atomic{Int}(0)
 # Registered callbacks invoked during memory reclamation (e.g., flushing deferred MKL
 # sparse handle releases).  Extensions like oneMKL can register cleanup functions here
 # so they run when Level Zero reports OOM or when proactive GC fires.  They do so on first
-# use, so that trimmed programs only contain the ones they need.
-const _reclaim_callbacks = Callback[]
+# use, so that trimmed programs only contain the ones they need.  Stored along with the
+# function itself, to only register it once.
+const _reclaim_callbacks = Pair{Any,Callback}[]
 const _reclaim_callbacks_lock = Threads.SpinLock()  # used by finalizers, which can't yield
 
 # (with the lock held)
-has_reclaim_callback(f) = any(cb -> cb.f === f, _reclaim_callbacks)
+has_reclaim_callback(f) = any(entry -> first(entry) === f, _reclaim_callbacks)
 
 function register_reclaim_callback!(f::F) where {F}
     Base.@lock(_reclaim_callbacks_lock, has_reclaim_callback(f)) && return
     callback = Callback(f)  # can compile, so not while holding the lock
     Base.@lock _reclaim_callbacks_lock begin
-        has_reclaim_callback(f) || push!(_reclaim_callbacks, callback)
+        has_reclaim_callback(f) ||
+            push!(_reclaim_callbacks, Pair{Any,Callback}(f, callback))
     end
     return
 end
@@ -36,7 +38,7 @@ function _run_reclaim_callbacks()
         trim_pools!()
     catch
     end
-    for cb in Base.@lock(_reclaim_callbacks_lock, copy(_reclaim_callbacks))
+    for (_, cb) in Base.@lock(_reclaim_callbacks_lock, copy(_reclaim_callbacks))
         try
             cb()
         catch

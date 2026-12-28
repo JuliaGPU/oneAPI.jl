@@ -642,6 +642,6 @@ count_reclaim() = (reclaim_count[] += 1; nothing)
         oneL0._run_reclaim_callbacks()
         @test reclaim_count[] == 1
     finally
-        filter!(cb -> cb.f !== count_reclaim, oneL0._reclaim_callbacks)
+        filter!(entry -> first(entry) !== count_reclaim, oneL0._reclaim_callbacks)
     end
 end
