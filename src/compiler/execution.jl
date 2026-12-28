@@ -412,38 +412,77 @@ end
 # that they are compiled once rather than for every kernel. `log` is whether to report the
 # build log of a module that fails to build. Returns the kernel and the arguments the
 # compiler passes through memory (a `GPUCompiler.ParamSpillPlan`), if any.
-function zefunction_link(source::Core.MethodInstance, log::Bool=true; kwargs...)
+#
+# With `narrow_on_spill`, the `sub_group_size` is a preference rather than a requirement: a
+# kernel that spills at it is compiled again for a sub-group size of 16, which needs fewer
+# registers per hardware thread. A register-blocked matrix multiplication that spills at
+# SIMD32 runs 1.6-5x faster at SIMD16 on Xe-LP and Xe-HPG, while kernels that don't spill are
+# faster at the wider size (JuliaGPU/oneAPI.jl#772). The narrower kernel is only used if it
+# spills less, and if the driver reports that it isn't limited to smaller work-groups.
+function zefunction_link(source::Core.MethodInstance, log::Bool=true;
+                         narrow_on_spill::Bool=false, kwargs...)
     Base.@lock zefunction_lock begin
         ctx = context()
         dev = device()
-        config = compiler_config(dev; kwargs...)::oneAPICompilerConfig
-        job = CompilerJob(source, config)
+        fun, res = link_job(source, ctx, dev, log; kwargs...)
 
-        res = compile_or_lookup(job)::oneAPIResults
-
-        # Resolve the ZeKernel for the active context and device. Linear scan over the
-        # session-local cache; almost always n=1, so this is one `===`/`==` compare.
-        fun = nothing
-        @inbounds for (cached_ctx, cached_dev, cached_kernel) in res.kernels
-            if cached_ctx == ctx && cached_dev == dev
-                fun = cached_kernel
-                break
+        sub_group_size = get(kwargs, :sub_group_size, nothing)
+        if narrow_on_spill && sub_group_size !== nothing && sub_group_size > 16 &&
+           oneL0.spill_mem_size(fun) > 0 && oneL0.max_group_size(fun) !== missing &&
+           16 in oneL0.compute_properties(dev).subGroupSizes
+            narrow = try
+                link_job(source, ctx, dev, false; kwargs..., sub_group_size = 16)
+            catch err
+                # the wider kernel works, so don't fail because the narrower one doesn't
+                err isa oneL0.ZeError &&
+                    err.code == oneL0.ZE_RESULT_ERROR_MODULE_BUILD_FAILURE || rethrow()
+                nothing
             end
-        end
-        if fun === nothing
-            fun = link_kernel(res.image::Vector{UInt8}, res.entry::String,
-                              res.relocations, res.exception_sites, ctx, dev; log,
-                              build_flags=register_file_flags[config.params.register_file])
-            # Don't cache session-local kernel handles while precompiling: the results
-            # struct is serialized into the package image along with its CodeInstance,
-            # and the handles would come back dangling.
-            if ccall(:jl_generating_output, Cint, ()) != 1
-                push!(res.kernels, (ctx, dev, fun))
+            if narrow !== nothing && oneL0.spill_mem_size(narrow[1]) < oneL0.spill_mem_size(fun) &&
+               narrow_kernel_fits(oneL0.max_group_size(fun), oneL0.max_group_size(narrow[1]))
+                fun, res = narrow
             end
         end
 
-        return fun::ZeKernel, res.param_spill
+        return fun, res.param_spill
     end
+end
+
+# With a large register file, the driver can limit narrower kernels to smaller work-groups;
+# keep the wider one then, so that work-group sizes that worked keep working. Drivers without
+# the MAX_GROUP_SIZE extension still enforce such a limit, but don't report it.
+narrow_kernel_fits(wide_limit, narrow_limit) =
+    wide_limit !== missing && narrow_limit !== missing && narrow_limit >= wide_limit
+
+function link_job(source::Core.MethodInstance, ctx::ZeContext, dev::ZeDevice, log::Bool;
+                  kwargs...)
+    config = compiler_config(dev; kwargs...)::oneAPICompilerConfig
+    job = CompilerJob(source, config)
+
+    res = compile_or_lookup(job)::oneAPIResults
+
+    # Resolve the ZeKernel for the active context and device. Linear scan over the
+    # session-local cache; almost always n=1, so this is one `===`/`==` compare.
+    fun = nothing
+    @inbounds for (cached_ctx, cached_dev, cached_kernel) in res.kernels
+        if cached_ctx == ctx && cached_dev == dev
+            fun = cached_kernel
+            break
+        end
+    end
+    if fun === nothing
+        fun = link_kernel(res.image::Vector{UInt8}, res.entry::String,
+                          res.relocations, res.exception_sites, ctx, dev; log,
+                          build_flags=register_file_flags[config.params.register_file])
+        # Don't cache session-local kernel handles while precompiling: the results
+        # struct is serialized into the package image along with its CodeInstance,
+        # and the handles would come back dangling.
+        if ccall(:jl_generating_output, Cint, ()) != 1
+            push!(res.kernels, (ctx, dev, fun))
+        end
+    end
+
+    return fun::ZeKernel, res
 end
 
 # kernels this session compiled, rather than found cached (e.g. in a package image)
