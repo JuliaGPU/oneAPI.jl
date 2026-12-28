@@ -67,7 +67,10 @@ function sweep_deferred_frees()
     ctx === nothing && return
     # unchecked, as running out of memory here should not reclaim memory again
     ptr_ref = Ref{Ptr{Cvoid}}()
-    res = unchecked_zeMemAllocHost(ctx, Ref(ze_host_mem_alloc_desc_t()), 64, 1, ptr_ref)
+    # freeing memory from NEO's pools doesn't release deferred frees, and NEO doesn't
+    # pool allocations that request flags
+    alloc_ref = Ref(ze_host_mem_alloc_desc_t(; flags=ZE_HOST_MEM_ALLOC_FLAG_BIAS_UNCACHED))
+    res = unchecked_zeMemAllocHost(ctx, alloc_ref, 64, 1, ptr_ref)
     res == RESULT_SUCCESS || return
     desc_ref = Ref(ze_memory_free_ext_desc_t(;
         freePolicy=ZE_DRIVER_MEMORY_FREE_POLICY_EXT_FLAG_DEFER_FREE))
