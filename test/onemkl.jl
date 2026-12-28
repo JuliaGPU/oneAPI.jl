@@ -1,5 +1,5 @@
 using oneAPI
-using oneAPI.oneMKL: band, bandex, oneSparseMatrixCSR, oneSparseMatrixCOO, oneSparseMatrixCSC
+using oneAPI.oneMKL: band, bandex, oneSparseMatrixCSR, oneSparseMatrixCOO, oneSparseMatrixCSC, oneSparseVector
 
 using SparseArrays
 using LinearAlgebra
@@ -1394,6 +1394,40 @@ end
     end
 end
 
+@testset "oneSparseMatrix constructors with wrapped inputs" for S in (oneSparseMatrixCSR, oneSparseMatrixCSC, oneSparseMatrixCOO)
+    H = sprand(Float64, 6, 6, 0.4) + I
+    H[1, 2], H[2, 1] = 2, 3
+    for f in (transpose, adjoint, Symmetric, Hermitian, UpperTriangular, X -> view(X, 2:4, :))
+        for A in (f(H), f(Matrix(H)))
+            dA = S{Float32}(A)
+            @test dA isa S{Float32}
+            @test Array(dA) == Float32.(Matrix(A))
+        end
+    end
+    # the dense equivalent wouldn't fit in memory
+    B = SymTridiagonal(ones(Float32, 200_000), ones(Float32, 199_999))
+    @test SparseMatrixCSC(S(B)) == sparse(B)
+    A = view(SparseMatrixCSC{Float32,Int32}(H), :, 1)
+    @test oneSparseVector(A) isa oneSparseVector{Float32,Int32}
+
+    # to dense arrays, on the device
+    C = sprand(ComplexF32, 6, 6, 0.4) + im * I
+    C[1, 2], C[2, 1] = 1 + 2im, 3 + 4im
+    for f in (transpose, adjoint, Symmetric, Hermitian, X -> Symmetric(X, :L),
+              X -> Hermitian(X, :L), UpperTriangular, UnitLowerTriangular,
+              X -> UpperTriangular(X'))
+        dC = oneArray(f(S(C)))
+        @test dC isa oneArray{ComplexF32,2}
+        @test Array(dC) == Array(f(C))
+    end
+end
+
+@testset "oneSparseVector of host ranges and views" begin
+    x = sprand(Float64, 20, 0.3)
+    @test Array(oneSparseVector{Float32}(0.0:2.0)) == 0:2
+    @test Array(oneSparseVector{Float32}(view(x, 1:10))) == Float32.(Vector(x)[1:10])
+end
+
 @testset "SPARSE" begin
         @testset "$T" for T in intersect(eltypes, [Float32, Float64, ComplexF32, ComplexF64])
         @testset "oneSparseMatrixCSR" begin
@@ -1406,7 +1440,8 @@ end
                     C = oneSparseMatrixCSR(B.rowPtr, B.colVal, B.nzVal, size(B))
                     A3 = SparseMatrixCSC(C)
                     @test A == A3
-                    D = oneSparseMatrixCSR(oneVector(S[]), oneVector(S[]), oneVector(T[]), (0, 0)) # empty matrix
+                    D = oneSparseMatrixCSR(oneVector(S[1]), oneVector(S[]), oneVector(T[]), (0, 0)) # empty matrix
+                    @test size(@test_deprecated(oneSparseMatrixCSR(oneVector(S[]), oneVector(S[]), oneVector(T[]), (0, 0)))) == (0, 0)
             end
         end
 
@@ -1420,7 +1455,8 @@ end
                     C = oneSparseMatrixCSC(A.colptr |> oneVector, A.rowval |> oneVector, A.nzval |> oneVector, size(A))
                     A3 = SparseMatrixCSC(C)
                     @test A == A3
-                    D = oneSparseMatrixCSC(oneVector(S[]), oneVector(S[]), oneVector(T[]), (0, 0)) # empty matrix
+                    D = oneSparseMatrixCSC(oneVector(S[1]), oneVector(S[]), oneVector(T[]), (0, 0)) # empty matrix
+                    @test size(@test_deprecated(oneSparseMatrixCSC(oneVector(S[]), oneVector(S[]), oneVector(T[]), (0, 0)))) == (0, 0)
                 end
             end
 
@@ -1504,7 +1540,7 @@ end
                     @test similar(B, Float32, 3, 4) isa SparseMatrix{Float32, Int32}
                     @test size(similar(B, Float32, (3, 4))) == (3, 4)
                     @test SparseMatrixCSC(similar(B, (3, 4))) == spzeros(T, 3, 4)
-                    @test similar(B, T, (5,)) isa oneVector{T}
+                    @test similar(B, T, (5,)) isa oneSparseVector{T, Int32}
                     @test SparseMatrixCSC(SparseMatrix(sparsevec(A[:, 1]))) == A[:, 1:1]
                     @test SparseMatrix{T, Int64}(A) isa SparseMatrix{T, Int64}
                     @test SparseMatrix{T}(SparseMatrixCSC{T, Int64}(A)) isa SparseMatrix{T, Int64}
@@ -1523,6 +1559,21 @@ end
                 @test adapt(Array, oneSparseMatrixCSR(A)) == A
             end
 
+            @testset "conversion of unsupported host values" begin
+                # devices without Float64 support can't convert these themselves
+                A = sprand(T <: Complex ? ComplexF64 : Float64, 20, 10, 0.3)
+                @testset "$SparseMatrix" for SparseMatrix in sparse_matrices
+                    for B in (A, transpose(A), A', Matrix(A), Diagonal(Vector(A[:, 1])), A[:, 1])
+                        ref = Matrix{T}(reshape(B, size(B, 1), size(B, 2)))
+                        for S in (SparseMatrix{T}, SparseMatrix{T, Int32})
+                            @test S(B) isa S
+                            @test Array(S(B)) == ref
+                        end
+                    end
+                end
+                @test SparseVector(oneSparseVector{T}(A[:, 1])) == SparseVector{T}(A[:, 1])
+            end
+
             @testset "conversions" begin
                 for S in (Int32, Int64)
                     A = SparseMatrixCSC{T, S}(sprand(T, 20, 10, 0.3))
@@ -1537,8 +1588,8 @@ end
                     end
                     @testset "transpose $SparseMatrix" for SparseMatrix in sparse_matrices
                         B = SparseMatrix(A)
-                        @test SparseMatrixCSC(GPUArrays._sptranspose(B)) == transpose(A)
-                        @test SparseMatrixCSC(GPUArrays._spadjoint(B)) == adjoint(A)
+                        @test SparseMatrixCSC(copy(transpose(B))) == transpose(A)
+                        @test SparseMatrixCSC(copy(adjoint(B))) == adjoint(A)
                         @test SparseMatrixCSC(SparseMatrix(transpose(B))) == transpose(A)
                         @test SparseMatrixCSC(SparseMatrix(adjoint(B))) == adjoint(A)
                         @test SparseMatrixCSC(SparseMatrix(transpose(A))) == transpose(A)
@@ -1616,16 +1667,20 @@ end
                 x = oneArray(rand(T, 10))
                 @testset "$SparseMatrix" for SparseMatrix in csr_csc_matrices
                     B = SparseMatrix(A)
-                    @test B.handle === nothing
+                    @test GPUArrays.sparse_cache(B).handle === nothing
                     @test Array(B * x) ≈ A * Array(x)
-                    @test B.handle !== nothing
+                    handle = GPUArrays.sparse_cache(B).handle
+                    @test handle !== nothing
+                    @test oneMKL.sparse_optimize_gemv!('N', B) === B
+                    @test Array(B * x) ≈ A * Array(x)
+                    @test oneMKL.sparse_matrix_handle(B) === GPUArrays.sparse_cache(B).handle === handle
                     # matrices produced by generic code
                     C = B .* T(2)
                     @test Array(C * x) ≈ (A .* T(2)) * Array(x)
                     @test Array(SparseMatrix(oneSparseMatrixCOO(A)) * x) ≈ A * Array(x)
-                    # copyto! replaces the storage, so the handle must be recreated
+                    # copyto! discards the handle, even if the number of entries stays the same
                     copyto!(C, B)
-                    @test C.handle === nothing
+                    @test GPUArrays.sparse_cache(C).handle === nothing
                     @test Array(C * x) ≈ A * Array(x)
                     # empty matrices do not need a handle
                     E = similar(B, T, 20, 10)
@@ -1633,15 +1688,226 @@ end
                     y = oneArray(ones(T, 20))
                     @test Array(mul!(y, E, x, true, T(2))) == fill(T(2), 20)
                     oneAPI.unsafe_free!(B)
-                    @test B.handle === nothing
+                    @test GPUArrays.sparse_cache(B).handle === nothing
                 end
                 if !csc_supported
-                    @test_throws ErrorException oneSparseMatrixCSC(A) * x
+                    @test Array(oneSparseMatrixCSC(A) * x) ≈ A * Array(x)
                 end
                 # any element type can be stored, but oneMKL only operates on BLAS types
                 F = oneSparseMatrixCSR(sprand(Float16, 10, 10, 0.3))
                 @test F isa oneSparseMatrixCSR{Float16, Int}
                 @test_throws ArgumentError oneMKL.sparse_matrix_handle(F)
+            end
+
+            @testset "changing values in place" begin
+                A = SparseMatrixCSC{T, Int32}(sprand(T, 20, 20, 0.3) + 5I)
+                x, X = rand(T, 20), rand(T, 20, 4)
+                dx, dX = oneArray(x), oneArray(X)
+                @testset "$SparseMatrix" for SparseMatrix in csr_csc_matrices
+                    dA = SparseMatrix(A)
+                    dB = SparseMatrix(T(2) * A)
+                    for (α, change!) in (
+                            (1, identity), (3, M -> (nonzeros(M) .*= 3; M)), (6, M -> (M .*= 2)),
+                            (12, M -> rmul!(M, 2)), (2, M -> copyto!(M, dB)),
+                        )
+                        change!(dA)
+                        for op in (identity, transpose, adjoint)
+                            @test Array(op(dA) * dx) ≈ α * op(A) * x
+                            @test Array(op(dA) * dX) ≈ α * op(A) * X
+                        end
+                        @test Array(Symmetric(dA) * dx) ≈ α * Symmetric(A) * x
+                        @test SparseMatrixCSC(dA * dA) ≈ α^2 * A * A
+                        if SparseMatrix == oneSparseMatrixCSR
+                            @test Array(UpperTriangular(dA) \ dx) ≈ UpperTriangular(α * A) \ x
+                            @test Array(UpperTriangular(dA) \ dX) ≈ UpperTriangular(α * A) \ X
+                        end
+                    end
+                end
+                # other coordinates, with the same number of entries
+                A1 = SparseMatrixCSC{T, Int32}(sparse([1, 2, 3], [1, 2, 3], T[1, 2, 3], 20, 20))
+                A2 = SparseMatrixCSC{T, Int32}(sparse([1, 2, 4], [3, 1, 2], T[4, 5, 6], 20, 20))
+                @testset "$SparseMatrix, $op" for SparseMatrix in csr_csc_matrices, op in (identity, transpose, adjoint)
+                    dA = SparseMatrix(A1)
+                    @test Array(op(dA) * dX) ≈ op(A1) * X
+                    copyto!(dA, SparseMatrix(A2))
+                    @test Array(op(dA) * dX) ≈ op(A2) * X
+                end
+                # after `sparse_optimize_gemm!`, products still use the current values
+                @testset "$SparseMatrix, $trans" for SparseMatrix in csr_csc_matrices,
+                        (trans, op) in (('N', identity), ('T', transpose), ('C', adjoint))
+                    dA = SparseMatrix(A)
+                    oneMKL.sparse_optimize_gemm!(trans, dA)
+                    @test Array(op(dA) * dX) ≈ op(A) * X
+                    nonzeros(dA) .*= 3
+                    @test Array(op(dA) * dX) ≈ 3 * op(A) * X
+                end
+                # optimizing for a triangular solve copies the values, so changing them requires a reset
+                dA = oneSparseMatrixCSR(A)
+                oneMKL.sparse_optimize_trsv!('U', 'N', 'N', dA)
+                @test Array(UpperTriangular(dA) \ dx) ≈ UpperTriangular(A) \ x
+                nonzeros(dA) .*= 3
+                GPUArrays.reset_sparse_cache!(dA)
+                @test Array(UpperTriangular(dA) \ dx) ≈ UpperTriangular(3A) \ x
+            end
+
+            @testset "first product inside `GPUArrays.@cached`" begin
+                n = 200
+                A = SparseMatrixCSC{T, Int32}(sprand(T, n, n, 0.05))
+                X = rand(T, n, 4)
+                dX = oneArray(X)
+                @testset "$SparseMatrix, $op" for SparseMatrix in csr_csc_matrices, op in (identity, transpose, adjoint)
+                    dA = SparseMatrix(A)
+                    dY = oneArray(zeros(T, n, 4))
+                    cache = GPUArrays.AllocCache()
+                    GPUArrays.@cached cache mul!(dY, op(dA), dX)
+                    @test Array(dY) ≈ op(A) * X
+                    # overwrite the memory that the block recycles
+                    GPUArrays.@cached cache begin
+                        for S in (Int32, T), len in (n + 1, nnz(A)), _ in 1:3
+                            fill!(oneVector{S}(undef, len), one(S))
+                        end
+                    end
+                    @test Array(mul!(dY, op(dA), dX)) ≈ op(A) * X
+                end
+            end
+
+            @testset "used by several tasks" begin
+                A = SparseMatrixCSC{T, Int32}(sprand(T, 200, 200, 0.05))
+                x, X = rand(T, 200), rand(T, 200, 4)
+                dx, dX = oneArray(x), oneArray(X)
+                # occupies the device for a while, without changing the values
+                function delay(v)
+                    s = zero(real(v))
+                    for _ in 1:5_000_000
+                        s = sin(s + real(v))
+                    end
+                    return ifelse(s == 2, zero(v), v)
+                end
+                # run `f` in a task that stays alive, without waiting for the work it submits
+                function submit(f)
+                    submitted, finish = Base.Event(), Base.Event()
+                    task = @async try
+                        f()
+                        notify(submitted)
+                        wait(finish)
+                    finally
+                        notify(submitted)
+                    end
+                    wait(submitted)
+                    return () -> (notify(finish); wait(task))
+                end
+                @testset "$SparseMatrix" for SparseMatrix in csr_csc_matrices
+                    # a product waits for another task that changes the values
+                    dA = SparseMatrix(A)
+                    @test Array(dA * dx) ≈ A * x
+                    finish = submit() do
+                        nonzeros(dA) .= delay.(nonzeros(dA))
+                        nonzeros(dA) .*= 3
+                    end
+                    @test Array(dA * dx) ≈ 3 * A * x
+                    finish()
+
+                    # resetting the cache waits for a product that uses the handle. taking the lock
+                    # of `dy` makes the product wait after it got the handle.
+                    cache = GPUArrays.sparse_cache(dA)
+                    dy = copy(dx)
+                    managed = dy.data[]
+                    lock(managed.lock)
+                    product = @async Array(dA * dy)
+                    reset = try
+                        @test timedwait(() -> islocked(cache.lock), 60) === :ok
+                        reset = @async GPUArrays.reset_sparse_cache!(dA)
+                        yield()
+                        @test !istaskdone(reset)
+                        reset
+                    finally
+                        unlock(managed.lock)
+                    end
+                    @test fetch(product) ≈ 3 * A * x
+                    wait(reset)
+                    @test cache.handle === nothing
+
+                    # a product doesn't change its operands, not even temporarily
+                    dA * dx
+                    for (dB, B) in ((dx, x), (dX, X))
+                        dC = similar(dB)
+                        lock(cache.lock)
+                        product = @async mul!(dC, dA', dB)
+                        try
+                            sleep(0.2)  # let the product wait for the lock
+                            @test Array(dB) == B
+                        finally
+                            unlock(cache.lock)
+                        end
+                        @test Array(fetch(product)) ≈ 3 * A' * B
+                    end
+                end
+            end
+
+            @testset "64-bit pointers and 32-bit indices" begin
+                # oneMKL takes a single type, so these matrices use GPUArrays' kernels
+                A = SparseMatrixCSC{T, Int32}(sprand(T, 30, 30, 0.2))
+                x = rand(T, 30)
+                @testset "$Generic" for (Alias, Generic) in (
+                        (oneSparseMatrixCSR, GPUArrays.GPUSparseMatrixCSR),
+                        (oneSparseMatrixCSC, GPUArrays.GPUSparseMatrixCSC),
+                    )
+                    ptr, ind, val = GPUArrays.sparse_buffers(Alias(A))
+                    dA = Generic(oneVector{Int64}(ptr), ind, val, size(A))
+                    @test !(dA isa Alias)
+
+                    @test Array(dA * oneArray(x)) ≈ A * x
+                    @test GPUArrays.sparse_cache(dA).handle === nothing
+                    for (dB, B) in (
+                            (dA + dA, A + A), (GPUArrays.GPUSparseMatrixCSC(dA), A),
+                            (GPUArrays.GPUSparseMatrixCSR(dA), A), (dA * dA, A * A),
+                            (copy(transpose(dA)), transpose(A)),
+                        )
+                        GPUArrays.check_structure(dB)
+                        @test map(eltype, GPUArrays.sparse_buffers(dB)) == (Int64, Int32, T)
+                        @test SparseMatrixCSC(dB) ≈ B
+                    end
+
+                    # only an explicit index type changes the pointer type
+                    for S in (oneSparseMatrixCSR, oneSparseMatrixCSC)
+                        for (dB, B) in (
+                                (S(dA), A), (S{ComplexF32}(dA), A), (S(transpose(dA)), transpose(A)),
+                                (S(adapt(Array, dA)), A),
+                            )
+                            GPUArrays.check_structure(dB)
+                            ptr, ind, _ = GPUArrays.sparse_buffers(dB)
+                            @test ptr isa oneVector{Int64} && ind isa oneVector{Int32}
+                            @test SparseMatrixCSC(dB) ≈ B
+                        end
+                        @test S{T, Int32}(dA) isa S{T, Int32}
+                        @test SparseMatrixCSC(S{T, Int32}(dA)) == A
+                    end
+
+                    # KernelAbstractions' CPU back-end always gets a SparseMatrixCSC
+                    for dB in (dA, Alias(A))
+                        B = adapt(GPUArrays.KernelAbstractions.CPU(), dB)
+                        @test B isa SparseMatrixCSC{T}
+                        @test B == A
+                    end
+
+                    @test which(oneArray{T, 2, oneL0.DeviceBuffer}, Tuple{typeof(dA)}).module === oneMKL
+                    @test oneArray(dA) isa oneMatrix{T}
+                    @test Array(oneArray(dA)) == A
+                    @test Array(oneMatrix{ComplexF32}(dA)) ≈ A
+                end
+            end
+
+            @testset "deprecated fields" begin
+                A = SparseMatrixCSC{T, Int32}(sprand(T, 20, 10, 0.3))
+                @testset "$SparseMatrix" for SparseMatrix in sparse_matrices
+                    B = SparseMatrix(A)
+                    @test (@test_deprecated B.nnz) === Int32(nnz(A))
+                    @test (@test_deprecated B.handle) === nothing
+                    @test B isa GPUArrays.AbstractGPUSparseMatrix{T, Int32}
+                    C = SparseMatrix{T, Int32}(GPUArrays.sparse_buffers(B)..., size(B))
+                    @test C isa SparseMatrix{T, Int32}
+                    @test SparseMatrixCSC(C) == A
+                end
             end
 
             @testset "shared storage" begin
@@ -1650,12 +1916,11 @@ end
                 @testset "$SparseMatrix" for SparseMatrix in csr_csc_matrices
                     B = SparseMatrix(A)
                     @test Array(B * x) ≈ A * Array(x)
-                    # a single-input broadcast reuses the pointer array of its input
+                    # freeing the result of a broadcast or conversion leaves the input usable
                     C = B .* T(2)
                     oneAPI.unsafe_free!(C)
                     @test SparseMatrixCSC(B) == A
                     @test Array(B * x) ≈ A * Array(x)
-                    # converting the index type reuses the values
                     D = SparseMatrix{T, Int64}(B)
                     oneAPI.unsafe_free!(D)
                     @test SparseMatrixCSC(B) == A
@@ -1666,21 +1931,15 @@ end
             @testset "copyto! with different types" begin
                 A = SparseMatrixCSC{T, Int64}(sprand(T, 20, 10, 0.3))
                 x = oneArray(rand(T, 10))
-                # COO matrices have no `*` method, only the oneMKL wrapper
-                matvec(M, x) = oneMKL.sparse_gemv!('N', one(T), M, x, zero(T), similar(x, size(M, 1)))
                 @testset "$SparseMatrix" for SparseMatrix in coo_csr_csc_matrices
                     src = SparseMatrix(A)
                     dst = SparseMatrix(SparseMatrixCSC{T, Int32}(sprand(T, 20, 10, 0.1)))
-                    matvec(dst, x) # create a handle
-                    shared = typeof(dst)(oneAPI.oneMKL._storage(dst)..., size(dst))
-                    expected = SparseMatrixCSC(shared)
+                    dst * x # create a handle
                     copyto!(dst, src)
                     @test dst isa SparseMatrix{T, Int32}
-                    @test dst.handle === nothing
+                    @test GPUArrays.sparse_cache(dst).handle === nothing
                     @test SparseMatrixCSC(dst) == A
-                    @test Array(matvec(dst, x)) ≈ A * Array(x)
-                    # matrices sharing the old storage are left untouched
-                    @test SparseMatrixCSC(shared) == expected
+                    @test Array(dst * x) ≈ A * Array(x)
                 end
             end
 
@@ -1778,8 +2037,15 @@ end
             end
         end
 
-            # `*` and `mul!` reach oneMKL through generic_matvecmul!/generic_matmatmul!, which is
-            # a separate mapping from the sparse_gemv!/sparse_gemm! calls exercised above
+            @testset "invalid transpose flags" begin
+                dA = oneSparseMatrixCSR(sprand(T, 10, 10, 0.5))
+                dB, dC = oneMatrix(rand(T, 10, 2)), oneMatrix(rand(T, 10, 2))
+                @test_throws ArgumentError oneMKL.sparse_gemm!('X', 'N', one(T), dA, dB, zero(T), dC)
+                @test_throws ArgumentError oneMKL.sparse_optimize_gemm!('X', dA)
+                @test_throws ArgumentError oneMKL.sparse_optimize_gemm!('X', 'N', 2, dA)
+            end
+
+            # GPUArrays' hooks, which map operations to the wrappers tested above
             @testset "sparse LinearAlgebra mul" begin
                 @testset "$SparseMatrix" for SparseMatrix in csr_csc_matrices
                     A = sprand(T, 10, 10, 0.5)
@@ -1801,6 +2067,25 @@ end
                     beta = rand(T)
                     @test alpha * A * x + beta * y ≈ collect(mul!(oneVector{T}(y), dA, dx, alpha, beta))
                     @test alpha * A * B + beta * C ≈ collect(mul!(oneMatrix{T}(C), dA, dB, alpha, beta))
+
+                    # oneMKL doesn't support a transposed dense operand
+                    D = rand(T, 2, 10)
+                    @test A * transpose(D) ≈ collect(dA * transpose(oneMatrix{T}(D)))
+                    @test A * D' ≈ collect(dA * oneMatrix{T}(D)')
+                    @test_throws ArgumentError oneMKL.sparse_gemm!('N', 'T', alpha, dA, oneMatrix{T}(D), beta, oneMatrix{T}(C))
+                end
+            end
+
+            @testset "sparse LinearAlgebra solves" begin
+                # a real diagonal would hide missing conjugation in the adjoint solves
+                A = sprand(T, 10, 10, 0.3) + T(T <: Complex ? 3 + 4im : 5) * I
+                x, X = rand(T, 10), rand(T, 10, 3)
+                dA = oneSparseMatrixCSR(A)
+                @testset "$(nameof(op)), $wrap" for op in (identity, transpose, adjoint),
+                        wrap in (UpperTriangular, UnitUpperTriangular, LowerTriangular, UnitLowerTriangular)
+                    @test collect(op(wrap(dA)) \ oneArray(x)) ≈ op(wrap(A)) \ x
+                    @test collect(op(wrap(dA)) \ oneArray(X)) ≈ op(wrap(A)) \ X
+                    @test collect(ldiv!(op(wrap(dA)), oneArray(X))) ≈ op(wrap(A)) \ X
                 end
             end
 
@@ -1815,7 +2100,7 @@ end
                             @test C isa MA{T, Ti}
                             @test SparseMatrixCSC(C) ≈ opa(A) * opb(B)
                             # the indices within each row (CSR) or column (CSC) are sorted
-                            ptr, idx = Array.(oneAPI.oneMKL._storage(C)[1:2])
+                            ptr, idx = Array.(GPUArrays.sparse_buffers(C)[1:2])
                             @test all(j -> issorted(view(idx, ptr[j]:(ptr[j + 1] - 1))), 1:(length(ptr) - 1))
                         end
                     end
@@ -1837,13 +2122,13 @@ end
                         Z = spzeros(T, Int32, 10, 12)
                         C = SparseMatrix(A) * SparseMatrix(Z)
                         @test size(C) == (15, 12) && nnz(C) == 0
-                        @test all(isone, Array(oneAPI.oneMKL._storage(C)[1]))
+                        @test all(isone, Array(GPUArrays.sparse_buffers(C)[1]))
                         # nonzero operands whose product has no entries
                         D1 = SparseMatrixCSC{T, Int32}(sparse([1], [1], T[1], 3, 3))
                         D2 = SparseMatrixCSC{T, Int32}(sparse([2], [2], T[1], 3, 3))
                         C = SparseMatrix(D1) * SparseMatrix(D2)
                         @test nnz(C) == 0
-                        @test all(isone, Array(oneAPI.oneMKL._storage(C)[1]))
+                        @test all(isone, Array(GPUArrays.sparse_buffers(C)[1]))
                         @test SparseMatrixCSC(C) == D1 * D2
                     end
                 end
