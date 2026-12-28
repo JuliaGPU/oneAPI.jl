@@ -62,6 +62,35 @@ end
     @test_throws ArgumentError @oneapi sub_group_size=maximum(sizes)+1 dummy()
 end
 
+@testset "register file" begin
+    # the loaded values all stay live until the reduction: more than 128 registers hold
+    function pressure(a)
+        v = ntuple(k -> @inbounds(a[k]), Val(160))
+        @inbounds a[1] = foldl((s, k) -> s * 1.0001f0 + v[k] * v[161 - k], 1:160; init = 0f0)
+        return
+    end
+    x = rand(Float32, 160)
+    expected = foldl((s, k) -> s * 1.0001f0 + x[k] * x[161 - k], 1:160; init = 0f0)
+    for mode in (:default, :large, :auto)
+        a = oneArray(x)
+        @oneapi sub_group_size=16 register_file=mode pressure(a)
+        @test Array(a)[1] ≈ expected
+    end
+
+    # with 256 registers per thread, half as many threads fit, which halves the maximum
+    # work-group size of a SIMD16 kernel on Arc and Data Center GPU Max
+    limit(mode) = oneL0.max_group_size((@oneapi launch=false sub_group_size=16 register_file=mode pressure(oneArray(x))).fun)
+    ip = oneL0.ip_version(device())
+    arch_release = ip === nothing ? nothing : (Int(ip >> 22), Int((ip >> 14) & 0xff))
+    if arch_release in ((12, 55), (12, 60))
+        @test limit(:large) < limit(:default)
+    else
+        @test coalesce(limit(:large) <= limit(:default), true)
+    end
+
+    @test_throws ArgumentError @oneapi register_file=:huge pressure(oneArray(x))
+end
+
 
 @testset "debug level" begin
     T = Tuple{oneDeviceVector{Int, oneAPI.AS.CrossWorkgroup}, Int}

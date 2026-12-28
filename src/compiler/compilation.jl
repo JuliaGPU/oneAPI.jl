@@ -2,7 +2,11 @@
 
 Base.@kwdef struct oneAPICompilerParams <: AbstractCompilerParams
     sub_group_size::Union{Nothing,Int} = nothing
+    register_file::Symbol = :default
 end
+
+const register_file_flags = (default = "", large = "-ze-opt-large-register-file",
+                             auto = "-ze-intel-enable-auto-large-GRF-mode")
 
 const oneAPICompilerConfig = CompilerConfig{SPIRVCompilerTarget, oneAPICompilerParams}
 const oneAPICompilerJob = CompilerJob{SPIRVCompilerTarget,oneAPICompilerParams}
@@ -353,7 +357,8 @@ function _atomics_capabilities(dev, properties; supports_fp16, supports_fp64)
 end
 
 @noinline function _compiler_config(dev; kernel=true, name=nothing, always_inline=false,
-                                    sub_group_size=nothing, kernel_param_budget=nothing,
+                                    sub_group_size=nothing, register_file=:default,
+                                    kernel_param_budget=nothing,
                                     debug_level=Base.JLOptions().debug_level, kwargs...)
     properties = oneL0.module_properties(dev)
     support = eltype_support(dev)
@@ -366,6 +371,8 @@ end
         sub_group_size in sizes ||
             throw(ArgumentError("Sub-group size $sub_group_size is not supported by this device, which supports $(join(sizes, ", "))"))
     end
+    haskey(register_file_flags, register_file) ||
+        throw(ArgumentError("Register-file mode $(repr(register_file)) is not one of $(join(map(repr, keys(register_file_flags)), ", "))"))
 
     # SPIR-V codegen path. The Aurora LTS NEO/IGC runtime only accepts SPIR-V from the
     # Khronos translator; the rolling stack uses the LLVM SPIR-V back-end. GPUCompiler picks
@@ -405,7 +412,7 @@ end
                                    supports_fp16, supports_fp64, supports_bfloat16,
                                    supports_generic_pointers = true, driver = :intel,
                                    kwargs...)
-    params = oneAPICompilerParams(; sub_group_size)
+    params = oneAPICompilerParams(; sub_group_size, register_file)
     CompilerConfig(target, params; kernel, name, always_inline, debug_level,
                    kernel_param_budget)
 end
@@ -454,8 +461,8 @@ end
 # link the SPIR-V bytes into a session-local `ZeKernel` on the given context and device.
 function link_kernel(image::Vector{UInt8}, entry::String, relocs::GPUCompiler.Relocations,
                      exception_sites::Vector{GPUCompiler.ExceptionSite},
-                     ctx::ZeContext, dev::ZeDevice; log::Bool=true)
-    mod = ZeModule(ctx, dev, image; log)
+                     ctx::ZeContext, dev::ZeDevice; log::Bool=true, build_flags::String="")
+    mod = ZeModule(ctx, dev, image; log, build_flags)
     kernel = kernels(mod)[entry]
     kernel.exception_sites = exception_sites
     isempty(relocs) || upload_reloc_table!(kernel, relocs, ctx, dev)
