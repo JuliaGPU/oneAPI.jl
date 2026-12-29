@@ -128,7 +128,7 @@ end
 # pointers to their device copy, and launch the kernel with them. Not specialized, as the
 # argument types depend on which arguments are passed through memory.
 @noinline function launch_spilled(kernel, source, args::Tuple, converted::Tuple,
-                                  refs::Vector{DataRef}, queue, kwargs::NamedTuple)
+                                  refs::Vector{AnyDataRef}, queue, kwargs::NamedTuple)
     ctx = kernel.fun.mod.context
     dev = kernel.fun.mod.device
     vals = Any[kernel.f, converted...]
@@ -146,8 +146,8 @@ end
     call_tt = Tuple{map(Core.Typeof, call_args)...}
     call_kernel = HostKernel{Core.Typeof(f), call_tt}(f, kernel.fun)
 
-    managed = Managed[ref[] for ref in refs]
-    ret = GC.@preserve source args with_ownership(queue, managed) do
+    managed = AnyManaged[ref[] for ref in refs]
+    ret = GC.@preserve source args @with_ownership queue managed begin
         call(call_kernel, call_args; queue, roots=refs, kwargs...)
     end
     # the submitted work owns the copies now, as it would after freeing any array

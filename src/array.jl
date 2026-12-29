@@ -519,13 +519,13 @@ function Base.unsafe_copyto!(ctx::ZeContext, dev::ZeDevice,
     # there's room, others wait for the copy. (unions aren't staged, as their selector
     # bytes would need a staged copy of their own.)
     staged = 0 < bytes <= MAX_STAGED && !Base.isbitsunion(T) && stages_uploads(dev) &&
-             with_ownership(stream, Managed[dest.data[]]) do
+             (@with_ownership stream AnyManaged[dest.data[]] begin
       execute!(stream) do list
         stage_upload!(list, ctx, dev, device_pointer(dest, doffs), pointer(src, soffs), bytes)
       end
-    end::Bool
+    end)::Bool
     if !staged
-      with_ownership(stream, Managed[dest.data[]]) do
+      @with_ownership stream AnyManaged[dest.data[]] begin
         unsafe_copyto!(ctx, dev, device_pointer(dest, doffs), pointer(src, soffs), n)
         if Base.isbitsunion(T)
           unsafe_copyto!(ctx, dev, typetagdata(dest, doffs), typetagdata(src, soffs), n)
@@ -542,7 +542,7 @@ function Base.unsafe_copyto!(ctx::ZeContext, dev::ZeDevice,
                              dest::Array{T}, doffs, src::oneDenseArray{T}, soffs, n) where T
   stream = global_stream(ctx, dev)
   GC.@preserve src dest begin
-    with_ownership(stream, Managed[src.data[]]) do
+    @with_ownership stream AnyManaged[src.data[]] begin
       unsafe_copyto!(ctx, dev, pointer(dest, doffs), device_pointer(src, soffs), n)
       if Base.isbitsunion(T)
         unsafe_copyto!(ctx, dev, typetagdata(dest, doffs), typetagdata(src, soffs), n)
@@ -559,7 +559,7 @@ end
 function Base.unsafe_copyto!(ctx::ZeContext, dev::ZeDevice,
                              dest::oneDenseArray{T}, doffs, src::oneDenseArray{T}, soffs, n) where T
   GC.@preserve src dest begin
-    with_ownership(global_stream(ctx, dev), Managed[dest.data[], src.data[]]) do
+    @with_ownership global_stream(ctx, dev) AnyManaged[dest.data[], src.data[]] begin
       unsafe_copyto!(ctx, dev, device_pointer(dest, doffs), device_pointer(src, soffs), n)
       if Base.isbitsunion(T)
         unsafe_copyto!(ctx, dev, typetagdata(dest, doffs), typetagdata(src, soffs), n)
@@ -575,7 +575,7 @@ function Base.unsafe_copyto!(ctx::ZeContext, dev::ZeDevice,
                              dest::oneDenseArray{T,<:Any,<:Union{oneL0.SharedBuffer,oneL0.HostBuffer}}, doffs, src::Array{T}, soffs, n) where T
   # the host pointer waits for outstanding work; hold the lock so that no new work is
   # submitted while copying
-  GC.@preserve src dest with_managed_locks(Managed[dest.data[]]) do
+  GC.@preserve src dest @with_managed_locks AnyManaged[dest.data[]] begin
     unsafe_copyto!(pointer(dest, doffs; type=oneL0.HostBuffer), pointer(src, soffs), n)
     if Base.isbitsunion(T)
       unsafe_copyto!(typetagdata(dest, doffs; type=oneL0.HostBuffer), typetagdata(src, soffs), n)
@@ -589,7 +589,7 @@ function Base.unsafe_copyto!(ctx::ZeContext, dev::ZeDevice,
                              dest::Array{T}, doffs, src::oneDenseArray{T,<:Any,<:Union{oneL0.SharedBuffer,oneL0.HostBuffer}}, soffs, n) where T
   # the host pointer waits for outstanding work; hold the lock so that no new work is
   # submitted while copying
-  GC.@preserve src dest with_managed_locks(Managed[src.data[]]) do
+  GC.@preserve src dest @with_managed_locks AnyManaged[src.data[]] begin
     unsafe_copyto!(pointer(dest, doffs), pointer(src, soffs; type=oneL0.HostBuffer), n)
     if Base.isbitsunion(T)
       unsafe_copyto!(typetagdata(dest, doffs), typetagdata(src, soffs; type=oneL0.HostBuffer), n)
@@ -736,7 +736,7 @@ function Base.resize!(a::oneVector{T}, n::Integer) where {T}
                                               element_alignment(T)))
     m = min(length(a), n)
     if m > 0
-        with_ownership(global_stream(ctx, dev), Managed[new_data[], a.data[]]) do
+        @with_ownership global_stream(ctx, dev) AnyManaged[new_data[], a.data[]] begin
             unsafe_copyto!(ctx, dev, convert(ZePtr{T}, new_data[].mem), device_pointer(a), m)
             if Base.isbitsunion(T)
                 unsafe_copyto!(ctx, dev, convert(ZePtr{UInt8}, new_data[].mem) + maxsize,
