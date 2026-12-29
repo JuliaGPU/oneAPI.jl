@@ -64,9 +64,9 @@ mutable struct syclQueue
   handle::syclQueue_t
   ctx::syclContext
   dev::syclDevice
-  ze_queue::ZeCommandQueue
+  ze_queue::ZeImmediateCommandList
 
-  function syclQueue(ctx::syclContext, dev::syclDevice, ze_queue::ZeCommandQueue)
+  function syclQueue(ctx::syclContext, dev::syclDevice, ze_queue::ZeImmediateCommandList)
     handle = Ref{syclQueue_t}()
     syclQueueCreate(handle, ctx, dev, ze_queue, true)
     obj = new(handle[], ctx, dev, ze_queue)

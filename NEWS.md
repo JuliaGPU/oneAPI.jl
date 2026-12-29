@@ -38,6 +38,9 @@ oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` sto
   are sparse.
 - Kernels receive GPUArrays' sparse types with device buffers, instead of
   `GPUArrays.GPUSparseDeviceMatrix*`.
+- `global_queue` returns a `ZeImmediateCommandList` instead of a `ZeCommandQueue`, so it can
+  no longer be passed to `@oneapi queue=...`; use `global_stream` there
+  ([#844](https://github.com/JuliaGPU/oneAPI.jl/pull/844)).
 
 *New features*:
 
@@ -60,6 +63,8 @@ oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` sto
 - Products with the adjoint of a complex `oneSparseMatrixCSC` temporarily conjugated the dense
   operand in place, which gave wrong results in other tasks that used it.
 - The oneMKL sparse wrappers ignored error codes returned by the support library.
+- oneMKL calls no longer abort the process on Xe2 and newer GPUs, such as Battlemage and
+  Lunar Lake ([#844](https://github.com/JuliaGPU/oneAPI.jl/pull/844)).
 
 ## v2.12 (December 2026)
 

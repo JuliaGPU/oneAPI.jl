@@ -56,15 +56,17 @@ extern "C" int syclContextDestroy(syclContext_t obj) {
 
 extern "C" int syclQueueCreate(syclQueue_t *obj, syclContext_t context,
                                syclDevice_t device,
-                               ze_command_queue_handle_t queue,
+                               ze_command_list_handle_t list,
                                int keep_ownership) {
     auto sycl_ownership =
         keep_ownership ? sycl::ext::oneapi::level_zero::ownership::keep
                        : sycl::ext::oneapi::level_zero::ownership::transfer;
-    // oneMKL calls are submitted without dependencies, so they must execute in order
+    // oneMKL calls are submitted without dependencies, so they must execute in order.
+    // `list` must be an in-order immediate command list: SYCL's v2 Level Zero adapter,
+    // the default on Xe2 and newer GPUs, can't wrap anything else
     auto sycl_queue_input =
         sycl::backend_input_t<sycl::backend::ext_oneapi_level_zero,
-                              sycl::queue>{queue, device->val, sycl_ownership,
+                              sycl::queue>{list, device->val, sycl_ownership,
                                            {sycl::property::queue::in_order()}};
 
     // the wrappers don't wait for the queue, so record asynchronous errors for
