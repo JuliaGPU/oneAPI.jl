@@ -14,10 +14,14 @@ kernel was compiled with (Julia's `-g` level, or `@oneapi debug_level=...`):
 
 - `0`: only that an exception was thrown;
 - `1`: also the `name` of its type and the `reason`, for exceptions thrown by Julia's
-  runtime (e.g. bounds errors, or domain errors in math functions);
-- `2`: also the `backtrace` of the throw, as `(function, file, line)` tuples.
+  runtime (e.g. bounds errors, or domain errors in math functions), and the `backtrace` of
+  the throw, as `(function, file, line)` tuples. If the kernel can throw the same exception
+  in several places, the backtrace ends with `multiple call sites`, and showing the
+  exception lists up to four of them;
+- `2`: also which of those places it was, which can make kernels slower.
 
-Fields that were not recorded are empty, or zero. Only one exception is reported per
+`site` has the same details as reported by GPUCompiler. Fields that were not recorded are
+empty, `nothing` or zero. Only one exception is reported per
 synchronization, and the other work-items of the kernel keep running.
 """
 struct KernelException <: Exception
@@ -27,6 +31,14 @@ struct KernelException <: Exception
     work_item::NTuple{3, Int}
     work_group::NTuple{3, Int}
     backtrace::Vector{Tuple{String, String, Int}}
+    site::Union{Nothing, GPUCompiler.ExceptionSite}
+end
+
+function KernelException(dev::ZeDevice, site::Union{Nothing, GPUCompiler.ExceptionSite},
+                         work_item::NTuple{3, Int}, work_group::NTuple{3, Int})
+    site === nothing && return KernelException(dev, "", "", work_item, work_group, [], nothing)
+    backtrace = [(frame.func, frame.file, frame.line) for frame in site.frames]
+    return KernelException(dev, site.name, site.reason, work_item, work_group, backtrace, site)
 end
 
 function Base.showerror(io::IO, err::KernelException)
@@ -40,15 +52,15 @@ function Base.showerror(io::IO, err::KernelException)
     end
     print(io, " on ", oneL0.properties(err.dev).name)
     isempty(err.reason) || print(io, ": ", err.reason)
-    if isempty(err.backtrace)
-        print(io, "\nFor more details, run Julia with `-g2`, or launch the kernel with `@oneapi debug_level=2`.")
-    else
-        print(io, "\nStacktrace:")
-        for (i, (func, file, line)) in enumerate(err.backtrace)
-            print(io, "\n [", i, "] ", func)
-            isempty(file) || print(io, " at ", file, ":", line)
-        end
+    if err.site === nothing
+        print(io, "\nFor more details, run Julia with `-g1`, or launch the kernel with `@oneapi debug_level=1`.")
+        return
     end
+    GPUCompiler.show_backtrace(io, err.site)
+    # throw sites only have an id of their own at level 2
+    isempty(err.site.callers) ||
+        print(io, "\nTo tell these apart, run Julia with `-g2`, or launch the kernel with `@oneapi debug_level=2`.")
+    return
 end
 
 ## per-stream report
@@ -178,16 +190,8 @@ function check_exception!(s::oneStream)
     forget_launches!(s)
     sites = kernel === nothing ? GPUCompiler.ExceptionSite[] : kernel.exception_sites
     site = get(sites, Int(report.site), nothing)
-    name, reason, backtrace = if site === nothing
-        "", "", Tuple{String, String, Int}[]
-    else
-        site.name, site.reason,
-        Tuple{String, String, Int}[(frame.func, frame.file, frame.line)
-                                   for frame in site.frames]
-    end
-    return KernelException(s.dev, name, reason,
-                           Int.(report.work_item[1:3]), Int.(report.work_group[1:3]),
-                           backtrace)
+    return KernelException(s.dev, site,
+                           Int.(report.work_item[1:3]), Int.(report.work_group[1:3]))
 end
 
 # Forget the kernels launched on `s`, once the report was checked, unless some may still

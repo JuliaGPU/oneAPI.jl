@@ -96,7 +96,7 @@ end
     T = Tuple{oneDeviceVector{Int, oneAPI.AS.CrossWorkgroup}, Int}
     sites(level) = zefunction(store_checked, T; debug_level = level).fun.exception_sites
     @test isempty(sites(0))
-    @test !isempty(sites(1)) && all(site -> isempty(site.frames), sites(1))
+    @test !isempty(sites(1)) && all(site -> !isempty(site.frames), sites(1))
     @test !isempty(sites(2)) && all(site -> !isempty(site.frames), sites(2))
 end
 
@@ -1695,15 +1695,16 @@ end
     @test all(1 .<= err.work_group .<= (3, 1, 1))
     @test kernel_exception() === nothing
 
-    # at level 1, also the exception's type and reason, as passed to `@gputhrow`
+    # at level 1, also the exception's type and reason, as passed to `@gputhrow`, and where
     @oneapi debug_level=1 items=4 groups=3 store_checked(a, 2)
     err = kernel_exception()
     @test err.name == "BoundsError"
     @test err.reason == "Out-of-bounds array access"
     @test all(1 .<= err.work_item .<= (4, 1, 1))
     @test all(1 .<= err.work_group .<= (3, 1, 1))
-    @test isempty(err.backtrace)
-    @test occursin(r"A BoundsError was thrown by work-item \d×1×1 in work-group \d×1×1 on .*: Out-of-bounds array access\nFor more details",
+    @test endswith(err.backtrace[1][1], "throw_boundserror")
+    @test err.backtrace[end][1] == "store_checked"
+    @test occursin(r"A BoundsError was thrown by work-item \d×1×1 in work-group \d×1×1 on .*: Out-of-bounds array access\nStacktrace:\n",
                    sprint(showerror, err))
     # or as derived by GPUCompiler
     @oneapi debug_level=1 div_kernel(a, 0)
@@ -1716,7 +1717,22 @@ end
     err = kernel_exception()
     @test err.name == "exception"
 
-    # at level 2, also a backtrace
+    # when there are several places it can come from, only level 2 knows which one it was
+    function store_twice(a, i)
+        a[i] = 1
+        a[i + 1] = 2
+        return
+    end
+    @oneapi debug_level=1 store_twice(a, 1)
+    err = kernel_exception()
+    @test err.backtrace[end][1] == "multiple call sites"
+    @test all(caller -> last(caller).func == "store_twice", err.site.callers)
+    @test occursin("To tell these apart", sprint(showerror, err))
+    @oneapi debug_level=2 store_twice(a, 1)
+    err = kernel_exception()
+    @test err.backtrace[end][1] == "store_twice"
+    @test isempty(err.site.callers)
+
     @oneapi debug_level=2 items=4 groups=3 store_checked(a, 2)
     err = kernel_exception()
     @test err.name == "BoundsError"

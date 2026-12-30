@@ -125,13 +125,20 @@ julia> @oneapi kernel(a)
 
 julia> synchronize()
 ERROR: KernelException: A BoundsError was thrown by work-item 1×1×1 in work-group 1×1×1 on Intel(R) Arc(TM) A770 Graphics: Out-of-bounds array access
-For more details, run Julia with `-g2`, or launch the kernel with `@oneapi debug_level=2`.
+Stacktrace:
+ [1] throw_boundserror at oneAPI/src/device/quirks.jl:25
+ [2] arrayset at oneAPI/src/device/array.jl:170
+ [3] setindex! at oneAPI/src/device/array.jl:228
+ [4] kernel at REPL[1]:2
 ```
 
 The amount of detail depends on the debug level the kernel is compiled with, which defaults
 to Julia's `-g` level. At level 0 only the fact that an exception was thrown, and by which
-work-item, is reported; at level 1 (the default) also its type and reason; at level 2 also a
-backtrace. Only one exception is reported per synchronization. If the task that
+work-item, is reported; at level 1 (the default) also its type, reason and a stack trace. If
+the kernel can throw the same exception in several places, the stack trace lists up to four
+of them; level 2 reports the exact one, but can make kernels slower.
+
+Only one exception is reported per synchronization. If the task that
 launched the kernel finishes without synchronizing, the exception is reported by the next
 `synchronize()` of another task, unless something waited for the kernel's results first.
 Exceptions in kernels launched on an explicitly created `ZeCommandQueue` are not reported.

@@ -48,6 +48,9 @@ oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` sto
   `diag`, `spdiagm` and `exp` of sparse arrays.
 - Products with COO matrices, `Diagonal`s, dense matrices on the left, and element types that
   oneMKL does not support.
+- Exceptions in kernels are reported with a device stack trace by default, instead of only at
+  debug level 2. If the kernel can throw the same exception in several places, the trace lists
+  up to four of them, and debug level 2 reports the exact one. Requires GPUCompiler 2.34.
 
 *Bug fixes*:
 
