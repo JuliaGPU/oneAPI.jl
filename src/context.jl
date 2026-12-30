@@ -662,7 +662,7 @@ function synchronize_all_streams(ctx::ZeContext, dev::Union{ZeDevice, Nothing})
             end
             q = Base.@atomic stream.queue
             if q !== nothing && q.handle != C_NULL
-                res = oneL0.unchecked_zeCommandQueueSynchronize(q, typemax(UInt64))
+                res = oneL0.unchecked_zeCommandListHostSynchronize(q, typemax(UInt64))
                 res == oneL0.RESULT_SUCCESS || oneL0.throw_api_error(res)
             end
             # errors are left for the stream's task to report, as this can be a finalizer
