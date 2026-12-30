@@ -27,6 +27,18 @@ ze_queue = global_queue(ze_ctx, ze_dev)
     @test success(pipeline(cmd; stdout, stderr))
 end
 
+# on the LTS stack, freeing memory first waits for every stream, companion queue included
+@testset "free on the LTS stack" begin
+    script = """
+        using oneAPI
+        global_queue(context(), device())
+        oneAPI.unsafe_free!(oneArray{UInt8}(undef, 2 << 20))
+        """
+    cmd = `$(Base.julia_cmd()) --project=$(Base.active_project()) -e $script`
+    cmd = addenv(cmd, "ONEAPI_LTS" => "1")
+    @test success(pipeline(cmd; stdout, stderr))
+end
+
 ze_event_pool = ZeEventPool(ze_ctx, 1, ze_dev)
 ze_event = ze_event_pool[1]
 sycl_event = oneAPI.SYCL.syclEvent(sycl_ctx, ze_event)
