@@ -111,14 +111,15 @@ function KI.kernel_function(backend::oneAPIBackend, f::F, tt::TT=Tuple{};
     sizes = KI.sub_group_sizes(backend)
     # without a request, kernels are compiled for the first of `KI.sub_group_sizes` rather
     # than for the width IGC picks, which is often too narrow (SIMD8 on Xe-LP and Xe-HPG) or
-    # too wide (SIMD32 kernels that spill on Xe-HPC). a request for that width passes the
-    # same keyword arguments, so it doesn't compile the kernel a second time.
+    # too wide (SIMD32 kernels that spill on Xe-HPC). such kernels can't rely on that width,
+    # so ones that spill at it get a narrower one (see `zefunction_link`). a request for the
+    # width compiles the same job, so the kernel isn't compiled a second time.
     if sub_group_size === nothing
         host = if isempty(sizes)
             zefunction(kernel_convert(f), tt; name, backend.always_inline, kwargs...)
         else
             zefunction(kernel_convert(f), tt; name, backend.always_inline, kwargs...,
-                       sub_group_size = first(sizes))
+                       sub_group_size = first(sizes), narrow_on_spill = true)
         end
     else
         check_sub_group_size(sizes, sub_group_size)
@@ -208,7 +209,7 @@ end
         module_props = oneAPI.oneL0.module_properties(dev)
         # the sub-group widths kernels can request: only those of up to 64, so that
         # `KI.sub_group_ballot` (a `UInt64` mask) covers every lane. the first, which
-        # `kernel_function` compiles for without a request, is 32, like a CUDA warp, if the
+        # `kernel_function` prefers without a request, is 32, like a CUDA warp, if the
         # device supports it, or else the widest.
         sg_sizes = filter(<=(64), props.subGroupSizes)
         W = 32 in sg_sizes ? 32 : maximum(sg_sizes; init = 0)

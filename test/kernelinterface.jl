@@ -95,3 +95,75 @@ end
 @testset "versioninfo" begin
     @test occursin("oneAPI.jl", sprint(KI.versioninfo, oneAPIBackend()))
 end
+
+@inline spill_step(acc::NTuple{N}, x) where {N} =
+    ntuple(k -> muladd(acc[k], x, acc[mod1(k + 1, N)]), Val(N))
+
+# keeps `N` values live across the loop, which spills at SIMD32 on Xe-LP and Xe-HPG for N=32
+function ki_spill_kernel(out, widths, x, ::Val{N}) where {N}
+    i = KI.get_global_id().x
+    acc = ntuple(k -> @inbounds(x[k]) * i, Val(N))
+    for j in eachindex(x)
+        acc = spill_step(acc, @inbounds(x[j]))
+    end
+    @inbounds out[i] = sum(acc)
+    @inbounds widths[i] = KI.get_max_sub_group_size()
+    return
+end
+
+@testset "narrower sub-groups for spilling kernels" begin
+    backend = oneAPIBackend()
+    width = first(KI.sub_group_sizes(backend))
+    x = oneArray(rand(Float32, 64) ./ 2)
+    out = oneArray{Float32}(undef, 256)
+    widths = oneArray{Int}(undef, 256)
+    simd(kernel::KI.Kernel) = oneL0.properties(kernel.kern.host.fun).maxSubgroupSize
+    spill(kernel::KI.Kernel) = oneL0.spill_mem_size(kernel.kern.host.fun)
+    function run(kernel, args...)
+        kernel(args...; workgroupsize = 64, ndrange = length(out))
+        return Array(out), Array(widths)
+    end
+
+    # the narrower kernel isn't used if it would be limited to smaller work-groups
+    @test oneAPI.narrow_kernel_fits(1024, 1024)
+    @test oneAPI.narrow_kernel_fits(512, 1024)
+    @test !oneAPI.narrow_kernel_fits(1024, 512)
+    @test !oneAPI.narrow_kernel_fits(missing, 1024)
+    @test !oneAPI.narrow_kernel_fits(1024, missing)
+
+    if width > 16 && 16 in KI.sub_group_sizes(backend)
+        args = (out, widths, x, Val(32))
+        requested = KI.@launch backend launch=false sub_group_size=width ki_spill_kernel(args...)
+        if spill(requested) > 0
+            # a kernel that doesn't request a width is compiled for 16 when it spills, unless
+            # that doesn't help or limits it to smaller work-groups (not the case on DG2)
+            narrow = KI.@launch backend launch=false sub_group_size=16 ki_spill_kernel(args...)
+            max_group_size(kernel) = oneL0.max_group_size(kernel.kern.host.fun)
+            expected = spill(narrow) < spill(requested) &&
+                       oneAPI.narrow_kernel_fits(max_group_size(requested),
+                                                 max_group_size(narrow)) ? 16 : width
+            kernel = KI.@launch backend launch=false ki_spill_kernel(args...)
+            @test simd(kernel) == expected
+            want, got_widths = run(kernel, args...)
+            @test all(==(expected), got_widths)
+
+            # while one that requests the width keeps it
+            @test simd(requested) == width
+            got, got_widths = run(requested, args...)
+            @test all(==(width), got_widths)
+            @test got ≈ want
+        else
+            @test_skip "ki_spill_kernel doesn't spill at a sub-group size of $width"
+        end
+
+        # as does a kernel that doesn't spill
+        args = (out, widths, x, Val(2))
+        kernel = KI.@launch backend launch=false ki_spill_kernel(args...)
+        @test spill(kernel) == 0
+        @test simd(kernel) == width
+        _, got_widths = run(kernel, args...)
+        @test all(==(width), got_widths)
+    else
+        @test_skip "the device has no sub-group size of 16 narrower than $width"
+    end
+end
