@@ -37,6 +37,9 @@ oneAPI_Level_Zero_Headers_jll = "f4bc562b-d309-54f8-9efb-476e56f0410d"
 oneAPI_Level_Zero_Loader_jll = "13eca655-d68d-5b81-8367-6d99d727ab01"
 oneAPI_Support_jll = "b049733a-a71d-5ed3-8eba-7d323ac00b36"
 
+[sources]
+GPUCompiler = {url = "https://github.com/JuliaGPU/GPUCompiler.jl", rev = "tb/exception-backtraces"}
+
 [weakdeps]
 EnzymeCore = "f151be2c-9106-41f4-ab19-57ee4f262869"
 
@@ -51,7 +54,7 @@ CEnum = "0.5, 1"
 Crayons = "4"
 EnzymeCore = "0.8"
 GPUArrays = "13"
-GPUCompiler = "2.30"
+GPUCompiler = "2.34"
 GPUToolbox = "3.12"
 IntelITT = "0.2"
 KernelAbstractions = "0.10"
