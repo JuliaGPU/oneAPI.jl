@@ -80,9 +80,9 @@ function flush_deferred_dft_releases()
     GC.enable_finalizers(false)
     descs = try
         lock(deferred_descriptors_lock) do
-            descs = copy(deferred_descriptors)
+            pending = copy(deferred_descriptors)
             empty!(deferred_descriptors)
-            descs
+            pending
         end
     finally
         GC.enable_finalizers(true)

@@ -136,3 +136,25 @@ launched the kernel finishes without synchronizing, the exception is reported by
 `synchronize()` of another task, unless something waited for the kernel's results first.
 Exceptions in kernels launched on an explicitly created `ZeCommandQueue` are not reported.
 
+## Trimmed programs
+
+oneAPI can load kernels prebuilt by `juliac --trim=safe`, using GPUCompiler's
+prebuilt-kernel interface. Compilation needs no Intel GPU. The resulting SPIR-V is
+compiled by the driver for the device when the program loads each kernel.
+
+The `prebuilt_fp16`, `prebuilt_fp64` and `prebuilt_int64_atomics` preferences select
+what the compiler may use. `prebuilt_fp16` defaults to `true`; the others default to
+`false`. Enable them before building a program that needs those features. Each kernel's
+SPIR-V declares the features it actually needs: only kernels using an unsupported feature
+are rejected before loading. Floating-point atomic additions use compare-and-swap loops.
+Bfloat16, the Xe-HPC matrix extension and the LTS driver stack are not supported.
+
+`always_inline` compiles both variants when present. `sub_group_size` and
+`register_file` may vary at run time; sub-group sizes must be supported by the device.
+`narrow_on_spill` retains the session's SIMD16 fallback. Other compiler options,
+including a custom `name`, are rejected during the build. Sessions that compile
+kernels at run time don't use prebuilt images.
+
+Exception detail follows the debug level of the compiler worker started during the build.
+Passing `debug_level` as a kernel option is not supported.
+

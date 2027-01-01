@@ -434,8 +434,8 @@ function check_alignment(a::oneArray{T}, ptr) where {T}
     alignment_error(T, ptr, align)
   end
 end
-@noinline alignment_error(T, ptr, align) =
-  throw(ArgumentError("cannot use a $T array at $ptr in a kernel, which requires $align-byte alignment. Such arrays result from `reinterpret`ing a view that doesn't start at a multiple of the alignment; use `copy` to get an aligned array."))
+@noinline alignment_error(::Type{T}, ptr, align) where {T} =
+  throw(ArgumentError("cannot use a $T array at 0x$(string(UInt(ptr); base=16)) in a kernel, which requires $align-byte alignment. Such arrays result from `reinterpret`ing a view that doesn't start at a multiple of the alignment; use `copy` to get an aligned array."))
 
 
 ## memory copying

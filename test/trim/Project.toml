@@ -1,0 +1,10 @@
+name = "TrimTest"
+uuid = "99a6f5c2-228a-49b8-ad83-e9e05e8a2c08"
+version = "0.1.0"
+
+[deps]
+KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+oneAPI = "8f75cd03-7ff8-4ecb-9b8f-daf728133b1b"
+
+[sources]
+oneAPI = {path = "../.."}
