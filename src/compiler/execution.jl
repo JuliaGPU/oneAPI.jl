@@ -226,7 +226,7 @@ kernel_convert(arg, refs=nothing) = adapt(KernelAdaptor(refs), arg)
 # unrolled, as `map` over a tuple of 32 or more elements isn't inferred, making the launch
 # dispatch and allocate for every argument
 @inline convert_arguments(args::Tuple, refs=nothing) =
-    ntuple(i -> kernel_convert(args[i], refs), Val(length(args)))
+    ntuple(@inline(i -> kernel_convert(args[i], refs)), Val(length(args)))
 
 
 ## abstract kernel functionality
