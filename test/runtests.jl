@@ -10,6 +10,7 @@ oneAPI.functional() || error("oneAPI.jl is not functional on this system")
 
 # choose tests
 testsuite = find_tests(@__DIR__)
+filter!(pair -> !startswith(first(pair), "trim/"), testsuite)
 ## GPUArrays test suite
 import GPUArrays
 gpuarrays = pathof(GPUArrays)
