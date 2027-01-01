@@ -226,7 +226,7 @@ kernel_convert(arg, refs=nothing) = adapt(KernelAdaptor(refs), arg)
 # unrolled, as `map` over a tuple of 32 or more elements isn't inferred, making the launch
 # dispatch and allocate for every argument
 @inline convert_arguments(args::Tuple, refs=nothing) =
-    ntuple(i -> kernel_convert(args[i], refs), Val(length(args)))
+    ntuple(@inline(i -> kernel_convert(args[i], refs)), Val(length(args)))
 
 
 ## abstract kernel functionality
@@ -349,10 +349,16 @@ const zefunction_lock = ReentrantLock()
 function zefunction(f::F, tt::TT=Tuple{}; kwargs...) where {F,TT}
     # the kernel also depends on the task's context and device, see `zefunction_link`
     kw = values(kwargs)
-    fun, spill = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw),
-                                           Tuple{ZeKernel, Union{Nothing, GPUCompiler.ParamSpillPlan}},
-                                           F, tt, (context(), device(), kw))
-    return HostKernel{F,tt}(f, fun, nothing, spill)
+    linked = GPUCompiler.cached_lookup(KernelLinker(F, tt, kw), LinkedKernel,
+                                       F, tt, (context(), device(), kw))
+    return HostKernel{F,tt}(f, linked.fun, nothing, linked.spill)
+end
+
+# a linked kernel, and the arguments it takes through memory (see `link_with_budget`).
+# a struct, as the results of `cached_lookup` have to be of a concrete type.
+struct LinkedKernel
+    fun::ZeKernel
+    spill::Union{Nothing, GPUCompiler.ParamSpillPlan}
 end
 
 # What `zefunction` calls when the kernel isn't cached: a callable struct rather than a
@@ -405,7 +411,7 @@ end
 function link_with_budget(l::KernelLinker, budget::Union{Nothing,Int}; log::Bool=true)
     fun, plan = zefunction_link(methodinstance(l.ft, l.tt), log; l.kw...,
                                 kernel_param_budget=budget)
-    return (fun, plan === nothing || isempty(plan.spilled) ? nothing : plan)
+    return LinkedKernel(fun, plan === nothing || isempty(plan.spilled) ? nothing : plan)
 end
 
 # the parts of `zefunction` that don't depend on the type of the function, kept separate so

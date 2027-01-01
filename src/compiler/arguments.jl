@@ -76,9 +76,11 @@ const MAX_ARGUMENT_BUFFER_BYTES = 64 * 2^20
 #
 # A launch on another stream or queue than the one that uploaded the copy takes ownership
 # of it, which waits for the upload, so kernels never read a partially written copy.
-function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T, nbytes::Int,
-                         align::Int) where {T}
-    nbytes >= sizeof(T) || error("Cannot pass a $T through memory as $nbytes bytes")
+@noinline Base.@nospecializeinfer function argument_buffer(ctx::ZeContext, dev::ZeDevice,
+                         @nospecialize(x), nbytes::Int, align::Int,
+                         ptr::Ptr{Cvoid}, value_size::Int)
+    nbytes >= value_size ||
+        error("Cannot pass a $(string(typeof(x))) through memory as $nbytes bytes")
     h = objectid(x)
 
     @lock argument_buffers_lock begin
@@ -96,7 +98,7 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T, nbytes::Int,
 
     # upload outside of the lock, as this waits for the stream on discrete GPUs
     bytes = Base.zeros(UInt8, nbytes)
-    GC.@preserve bytes unsafe_store!(convert(Ptr{T}, pointer(bytes)), x)
+    GC.@preserve bytes unsafe_copyto!(pointer(bytes), convert(Ptr{UInt8}, ptr), value_size)
     data = DataRef(release, alloc_managed(oneL0.DeviceBuffer, ctx, dev, length(bytes),
                                           align))
     buf = oneArray{UInt8, 1}(data, (length(bytes),))
@@ -125,33 +127,71 @@ function argument_buffer(ctx::ZeContext, dev::ZeDevice, x::T, nbytes::Int,
 end
 
 # `launch_managed` for a kernel that passes arguments through memory: replace those by
-# pointers to their device copy, and launch the kernel with them. Not specialized, as the
-# argument types depend on which arguments are passed through memory.
+# pointers to their device copy, and launch the kernel with them. Only boxing the values
+# depends on the kernel's signature; the rest is compiled once for all kernels.
 @noinline function launch_spilled(kernel, source, args::Tuple, converted::Tuple,
                                   refs::Vector{AnyDataRef}, queue, kwargs::NamedTuple)
-    ctx = kernel.fun.mod.context
-    dev = kernel.fun.mod.device
     vals = Any[kernel.f, converted...]
+    ret = GC.@preserve source args vals begin
+        launch_spilled_values(kernel.fun, kernel.spill::GPUCompiler.ParamSpillPlan,
+                              typeof(kernel), vals, refs, queue; kwargs...)
+    end
+    release_pending!()
+    return ret
+end
+
+# the address of the value of an isbits argument, boxed in `vals` (which the caller preserves)
+value_pointer(@nospecialize(x)) = ccall(:jl_value_ptr, Ptr{Cvoid}, (Any,), x)
+
+@noinline function launch_spilled_values(fun::ZeKernel, plan::GPUCompiler.ParamSpillPlan,
+                                         @nospecialize(K::Type), vals::Vector{Any},
+                                         refs::Vector{AnyDataRef},
+                                         queue::Union{oneStream, ZeCommandQueue};
+                                         groups::ZeDim=1, items::ZeDim=1)
+    # the types of `(f, args...)`, from the kernel's type `HostKernel{F,TT}`
+    params = ((K::DataType).parameters[2]::DataType).parameters
+    types = Vector{Any}(undef, length(params) + 1)
+    types[1] = (K::DataType).parameters[1]
+    for i in 1:length(params)
+        types[i+1] = params[i]
+    end
+
+    # upload first, without holding any lock, as that waits for the stream on discrete GPUs
+    ctx, dev = fun.mod.context, fun.mod.device
     buffers = oneArray{UInt8, 1, oneL0.DeviceBuffer}[]
-    for param in (kernel.spill::GPUCompiler.ParamSpillPlan).spilled
+    pointers = Base.zeros(UInt, length(vals))
+    for param in plan.spilled
         i = param.position
-        buf = argument_buffer(ctx, dev, vals[i], param.size, param.align)
+        buf = argument_buffer(ctx, dev, vals[i], param.size, param.align,
+                              value_pointer(vals[i]), sizeof(types[i]::DataType))
         push!(buffers, buf)
         # the launch takes ownership of the copy as it does of the arrays it uses
         push!(refs, buf.data)
-        vals[i] = reinterpret(LLVMPtr{typeof(vals[i]), AS.CrossWorkgroup}, device_pointer(buf))
+        pointers[i] = UInt(device_pointer(buf))
     end
-    f = vals[1]
-    call_args = Tuple(vals[2:end])
-    call_tt = Tuple{map(Core.Typeof, call_args)...}
-    call_kernel = HostKernel{Core.Typeof(f), call_tt}(f, kernel.fun)
 
+    # then set the arguments as `call` does, with the pointers in place of the spilled ones
     managed = AnyManaged[ref[] for ref in refs]
-    ret = GC.@preserve source args @with_ownership queue managed begin
-        call(call_kernel, call_args; queue, roots=refs, kwargs...)
+    ret = @with_ownership queue managed begin
+        Base.@lock fun begin
+            oneL0.arguments(fun)[1] = KernelState(queue, fun)
+            index = 2
+            for (i, T) in enumerate(types)
+                kernel_argument_type(T) === nothing && continue
+                if pointers[i] != 0
+                    oneL0.arguments(fun)[index] = pointers[i]
+                elseif isbitstype(T)
+                    oneL0.set_argument_value!(fun, index, sizeof(T::DataType),
+                                              value_pointer(vals[i]))
+                else
+                    oneL0.arguments(fun)[index] = C_NULL
+                end
+                index += 1
+            end
+            launch_kernel(fun, groups, items, queue, refs)
+        end
     end
     # the submitted work owns the copies now, as it would after freeing any array
     foreach(unsafe_free!, buffers)
-    release_pending!()
     return ret
 end

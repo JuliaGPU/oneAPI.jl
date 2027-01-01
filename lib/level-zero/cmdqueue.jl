@@ -38,7 +38,8 @@ mutable struct ZeCommandQueue
         handle_ref = Ref{ze_command_queue_handle_t}()
         zeCommandQueueCreate(ctx, dev, desc_ref, handle_ref)
         retain(ctx)
-        obj = new(handle_ref[], ctx, dev, ordinal, 0, ReentrantLock(), [], [], [])
+        T = Tuple{ZeCommandList, ze_fence_handle_t}
+        obj = new(handle_ref[], ctx, dev, ordinal, 0, ReentrantLock(), T[], T[], T[])
         finalizer(obj) do obj
             # the fences of the lists `execute!` submitted have to be destroyed before the
             # queue, and not while in use: drain the queue first if any may still execute.
