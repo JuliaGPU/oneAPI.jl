@@ -13,6 +13,10 @@ belong to.
 
 ## v2.13 (unreleased)
 
+Kernels can be prebuilt without a device for programs compiled with `juliac --trim=safe`.
+The driver loads their portable SPIR-V at run time. See the kernel manual for target
+preferences and limitations.
+
 oneAPI.jl requires GPUArrays 13, and uses its sparse arrays with `oneVector` storage.
 
 *Technically breaking changes*:

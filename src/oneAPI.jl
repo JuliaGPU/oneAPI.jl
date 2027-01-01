@@ -60,6 +60,7 @@ include("array.jl")
 include("compiler/compilation.jl")
 include("compiler/arguments.jl")
 include("compiler/execution.jl")
+include("compiler/prebuilt.jl")
 include("compiler/exceptions.jl")
 include("compiler/reflection.jl")
 
