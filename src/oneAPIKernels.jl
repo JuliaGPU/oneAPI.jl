@@ -182,10 +182,14 @@ function KI.launch_configuration(
 end
 # Cache device limits to avoid allocating on each launch. Cached lookups need no lock;
 # adding a device replaces the immutable dictionary under a lock.
-const DeviceLimits = @NamedTuple{
-    max_work_group_size::Int, max_work_group_dims::NTuple{3, Int}, max_num_groups::NTuple{3, Int},
-    sub_group_sizes::Tuple{Vararg{Int}}, supports_float16::Bool, supports_float64::Bool,
-}
+struct DeviceLimits
+    max_work_group_size::Int
+    max_work_group_dims::NTuple{3,Int}
+    max_num_groups::NTuple{3,Int}
+    sub_group_sizes::Tuple{Vararg{Int}}
+    supports_float16::Bool
+    supports_float64::Bool
+end
 const DeviceLimitsDict = Base.ImmutableDict{oneAPI.oneL0.ZeDevice, DeviceLimits}
 mutable struct DeviceLimitsCache
     @atomic limits::DeviceLimitsDict
@@ -211,15 +215,15 @@ end
         # `KI.sub_group_ballot` (a `UInt64` mask) covers every lane. the first, which
         # `kernel_function` prefers without a request, is 32, like a CUDA warp, if the
         # device supports it, or else the widest.
-        sg_sizes = filter(<=(64), props.subGroupSizes)
+        sg_sizes = filter(<=(64), oneAPI.oneL0.sub_group_sizes_vector(props.subGroupSizes))
         W = 32 in sg_sizes ? 32 : maximum(sg_sizes; init = 0)
-        sub_group_sizes = W == 0 ? () : (W, filter(!=(W), sg_sizes)...)
-        limits = DeviceLimits((; max_work_group_size = props.maxTotalGroupSize,
-                    max_work_group_dims = (props.maxGroupSizeX, props.maxGroupSizeY, props.maxGroupSizeZ),
-                    max_num_groups = (props.maxGroupCountX, props.maxGroupCountY, props.maxGroupCountZ),
+        sub_group_sizes = W == 0 ? () : Tuple([W; filter(!=(W), sg_sizes)])
+        limits = DeviceLimits(props.maxTotalGroupSize,
+                    (props.maxGroupSizeX, props.maxGroupSizeY, props.maxGroupSizeZ),
+                    (props.maxGroupCountX, props.maxGroupCountY, props.maxGroupCountZ),
                     sub_group_sizes,
-                    supports_float16 = module_props.flags & oneAPI.oneL0.ZE_DEVICE_MODULE_FLAG_FP16 != 0,
-                    supports_float64 = module_props.flags & oneAPI.oneL0.ZE_DEVICE_MODULE_FLAG_FP64 != 0))
+                    module_props.flags & oneAPI.oneL0.ZE_DEVICE_MODULE_FLAG_FP16 != 0,
+                    module_props.flags & oneAPI.oneL0.ZE_DEVICE_MODULE_FLAG_FP64 != 0)
         @atomic :release device_limits_cache.limits = DeviceLimitsDict(cache, dev, limits)
         return limits
     end

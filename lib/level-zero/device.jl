@@ -88,6 +88,17 @@ function compute_properties(dev::ZeDevice)
     )
 end
 
+# Host filtering needs a concrete element type even when the query's tuple length is
+# only known at run time. Accept the existing query result instead of querying again.
+@noinline Base.@nospecializeinfer function sub_group_sizes_vector(
+        @nospecialize(sizes::Tuple{Vararg{Int}}))
+    result = Vector{Int}(undef, length(sizes))
+    for i in eachindex(result)
+        result[i] = sizes[i]
+    end
+    result
+end
+
 function module_properties(dev::ZeDevice)
     props_ref = Ref(ze_device_module_properties_t())
     zeDeviceGetModuleProperties(dev, props_ref)
