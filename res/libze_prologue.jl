@@ -13,6 +13,7 @@ function check(f)
         f()
     end
 
+    res = res::ze_result_t
     if res != RESULT_SUCCESS
         throw_api_error(res)
     end
