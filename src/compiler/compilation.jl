@@ -381,7 +381,7 @@ function _atomics_capabilities(dev, properties; supports_fp16, supports_fp64)
     )
 end
 
-@noinline function _compiler_config(dev; kernel=true, name=nothing, always_inline=false,
+@noinline function _compiler_config(dev::ZeDevice; kernel=true, name=nothing, always_inline=false,
                                     sub_group_size=nothing, register_file=:default,
                                     kernel_param_budget=nothing,
                                     debug_level=Base.JLOptions().debug_level, kwargs...)
@@ -430,10 +430,28 @@ end
 
     atomics = _atomics_capabilities(dev, properties; supports_fp16, supports_fp64)
 
+    _compiler_config(nothing; kernel, name, always_inline, sub_group_size, register_file,
+                     kernel_param_budget, debug_level, backend, extensions=extensions_str,
+                     atomics, supports_fp16, supports_fp64, supports_bfloat16, kwargs...)
+end
+
+# A portable target for ahead-of-time compilation, independent of the build machine.
+@noinline function _compiler_config(::Nothing; kernel=true, name=nothing, always_inline=false,
+                                    sub_group_size=nothing, register_file=:default,
+                                    kernel_param_budget=nothing,
+                                    debug_level=Base.JLOptions().debug_level,
+                                    backend=:llvm,
+                                    extensions="+SPV_EXT_relaxed_printf_string_address_space",
+                                    atomics=SPIRVAtomics(; int64=false),
+                                    supports_fp16=false, supports_fp64=false,
+                                    supports_bfloat16=false, kwargs...)
+    haskey(register_file_flags, register_file) ||
+        throw(ArgumentError("Register-file mode $(repr(register_file)) is not supported"))
+
     # create GPUCompiler objects
     # Level Zero supports generic pointers, which kernels need to pass arguments they take
     # through memory (see `kernel_param_budget`) to functions that aren't inlined
-    target = SPIRVCompilerTarget(; backend, extensions = extensions_str, atomics,
+    target = SPIRVCompilerTarget(; backend, extensions, atomics,
                                    supports_fp16, supports_fp64, supports_bfloat16,
                                    supports_generic_pointers = true, driver = :intel,
                                    kwargs...)
