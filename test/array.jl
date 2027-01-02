@@ -41,6 +41,14 @@ end
   # every array construction performs this check, so it shouldn't query the device
   oneAPI.check_eltype(Float32)
   @test @allocated(oneAPI.check_eltype(Float32)) == 0
+
+  # looks into fields and unions
+  @test oneAPI.contains_eltype(Tuple{Int32, ComplexF64}, Float64)
+  @test oneAPI.contains_eltype(Union{Nothing, Float16}, Float16)
+  @test !oneAPI.contains_eltype(Union{Nothing, Tuple{Int32, Float32}}, Float64)
+  # known when compiling, or arrays of nested types can't be constructed in trimmed programs
+  nested() = Val(oneAPI.contains_eltype(NTuple{4, VecElement{Float32}}, Float64))
+  @test @inferred(nested()) === Val(false)
 end
 
 @testset "adapt" begin
