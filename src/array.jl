@@ -13,16 +13,18 @@ function hasfieldcount(@nospecialize(dt))
     return true
 end
 
-function contains_eltype(T, X)
+# evaluated at compile time: trimmed programs can't resolve the recursion over field types
+@generated contains_eltype(::Type{T}, ::Type{X}) where {T, X} = _contains_eltype(T, X)
+function _contains_eltype(T, X)
     if T === X
       return true
     elseif T isa Union
         for U in Base.uniontypes(T)
-            contains_eltype(U, X) && return true
+            _contains_eltype(U, X) && return true
         end
     elseif hasfieldcount(T)
         for U in fieldtypes(T)
-            contains_eltype(U, X) && return true
+            _contains_eltype(U, X) && return true
         end
     end
     return false
@@ -63,7 +65,7 @@ function eltype_support(dev::ZeDevice=device())
   end
 end
 
-function check_eltype(T)
+function check_eltype(::Type{T}) where {T}
   Base.allocatedinline(T) || error("oneArray only supports element types that are stored inline")
   support = eltype_support()
   if !support.float16
